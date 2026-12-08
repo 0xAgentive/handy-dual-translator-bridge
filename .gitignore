@@ -1,0 +1,44 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+bin/
+obj/
+coverage/
+evidence/
+.tmp/
+.cache/
+*.log
+.DS_Store
+Thumbs.db
+FILE_HASHES.sha256
+
+# Local agent, pipeline, and machine-specific state
+.agy/
+.agents/
+.builds
+.pipeline_adopt_backup/
+.playwright/
+COMMANDS.md
+generate_coverage_input.ps1
+generate_findings_input.ps1
+scripts/control-plane/
+scripts/Invoke-WithTimeout.ps1
+scripts/cbm-index-current-rpc.cjs
+scripts/cbm-wrapper-smoke.cjs
+
+# Personal transcripts & local handoff paths
+DIALOG_TRANSCRIPTS/
+HANDOFF_INDEX.md
+
+# Secrets, runtime state & binary artifacts
+*.dpapi
+*.bak
+*.exe
+*.zip
+*.pdb
+*.db
+*.sqlite
+*.sqlite3

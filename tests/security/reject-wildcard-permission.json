@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "permissions": [
+    "nativeMessaging",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

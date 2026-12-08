@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.example/handy-dual-translator/native-protocol.schema.v2.json",
+  "title": "Handy Dual Translator Native Messaging protocol v2",
+  "type": "object",
+  "required": ["protocol_version", "message_id", "type", "sent_at", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "message_id": { "$ref": "#/$defs/uuid" },
+    "type": {
+      "enum": ["hello", "capabilities", "initialize", "translate", "cancel", "result", "error", "diagnostic", "heartbeat"]
+    },
+    "sent_at": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": { "const": "hello" },
+        "payload": {
+          "oneOf": [
+            { "$ref": "#/$defs/extensionHello" },
+            { "$ref": "#/$defs/nativeHostHello" }
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "capabilities" },
+        "payload": { "$ref": "#/$defs/capabilities" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "initialize" },
+        "payload": { "$ref": "#/$defs/initialize" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "translate" },
+        "payload": { "$ref": "#/$defs/translate" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "cancel" },
+        "payload": { "$ref": "#/$defs/cancel" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "result" },
+        "payload": { "$ref": "#/$defs/result" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "error" },
+        "payload": { "$ref": "#/$defs/error" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "diagnostic" },
+        "payload": { "$ref": "#/$defs/diagnostic" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "heartbeat" },
+        "payload": { "$ref": "#/$defs/heartbeat" }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "nullableUuid": {
+      "oneOf": [
+        { "$ref": "#/$defs/uuid" },
+        { "type": "null" }
+      ]
+    },
+    "providerId": { "const": "chromium_local" },
+    "modelId": {
+      "enum": ["translated-dictation-selected-ru-en", "chromium-local-translator-ru-en"]
+    },
+    "errorCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+    },
+    "extensionHello": {
+      "type": "object",
+      "required": ["extension_version", "protocol_version", "instance_id", "supported_features"],
+      "additionalProperties": false,
+      "properties": {
+        "extension_version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "protocol_version": { "const": "2.0" },
+        "instance_id": { "type": "string", "pattern": "^[a-p]{32}$" },
+        "supported_features": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "nativeHostHello": {
+      "type": "object",
+      "required": ["application_version", "protocol_version", "origin", "process_id", "challenge", "build_id", "features"],
+      "additionalProperties": false,
+      "properties": {
+        "application_version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "protocol_version": { "const": "2.0" },
+        "origin": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "process_id": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "challenge": { "type": "string", "minLength": 32, "maxLength": 256 },
+        "build_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "features": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["provider_id", "browser_version", "document_context", "language_pair_state", "error_code", "api_present", "warm_latency_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "browser_version": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "document_context": { "const": "service_worker" },
+        "language_pair_state": { "enum": ["available", "downloadable", "downloading", "unavailable"] },
+        "error_code": {
+          "oneOf": [
+            { "$ref": "#/$defs/errorCode" },
+            { "type": "null" }
+          ]
+        },
+        "api_present": { "type": "boolean" },
+        "warm_latency_ms": { "type": ["integer", "null"], "minimum": 0, "maximum": 600000 }
+      }
+    },
+    "initialize": {
+      "type": "object",
+      "required": ["request_id", "provider_id", "source_language", "target_language"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "source_language": { "const": "ru" },
+        "target_language": { "const": "en" }
+      }
+    },
+    "translate": {
+      "type": "object",
+      "required": ["request_id", "generation_id", "model_id", "provider_id", "source_language", "target_language", "source_text", "deadline_utc", "normalization_version"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" },
+        "generation_id": { "$ref": "#/$defs/uuid" },
+        "model_id": { "$ref": "#/$defs/modelId" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "source_language": { "const": "ru" },
+        "target_language": { "const": "en" },
+        "source_text": { "type": "string", "minLength": 1, "maxLength": 12000, "pattern": "\\S" },
+        "deadline_utc": { "type": "string", "format": "date-time" },
+        "normalization_version": { "const": "1" }
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "required": ["request_id", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["request_id", "generation_id", "model_id", "provider_id", "translated_text", "source_chars", "result_chars", "duration_ms", "normalization_version", "transport_route"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" },
+        "generation_id": { "$ref": "#/$defs/uuid" },
+        "model_id": { "$ref": "#/$defs/modelId" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "translated_text": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "source_chars": { "type": "integer", "minimum": 1, "maximum": 12000 },
+        "result_chars": { "type": "integer", "minimum": 1, "maximum": 50000 },
+        "duration_ms": { "type": "integer", "minimum": 0, "maximum": 600000 },
+        "normalization_version": { "const": "1" },
+        "transport_route": { "const": "chromium_translator_api" }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["request_id", "provider_id", "error_code", "retryable", "classification", "user_message_ru"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/nullableUuid" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "error_code": { "$ref": "#/$defs/errorCode" },
+        "retryable": { "type": "boolean" },
+        "classification": { "enum": ["retryable", "blocked", "terminal"] },
+        "user_message_ru": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "retryable": { "const": true } } },
+          "then": { "properties": { "classification": { "const": "retryable" } } },
+          "else": { "properties": { "classification": { "enum": ["blocked", "terminal"] } } }
+        }
+      ]
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["request_id", "provider_id", "phase", "error_code", "retryable", "duration_ms", "source_chars", "result_chars", "manual_gate", "terminal_status"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "#/$defs/nullableUuid" },
+        "provider_id": { "$ref": "#/$defs/providerId" },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "error_code": {
+          "oneOf": [
+            { "$ref": "#/$defs/errorCode" },
+            { "type": "null" }
+          ]
+        },
+        "retryable": { "type": ["boolean", "null"] },
+        "duration_ms": { "type": ["integer", "null"], "minimum": 0, "maximum": 600000 },
+        "source_chars": { "type": ["integer", "null"], "minimum": 0, "maximum": 12000 },
+        "result_chars": { "type": ["integer", "null"], "minimum": 0, "maximum": 50000 },
+        "manual_gate": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+        "terminal_status": { "type": ["string", "null"], "minLength": 1, "maxLength": 32 }
+      }
+    },
+    "heartbeat": {
+      "type": "object",
+      "required": ["extension_version", "instance_id"],
+      "additionalProperties": false,
+      "properties": {
+        "extension_version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "instance_id": { "type": "string", "pattern": "^[a-p]{32}$" }
+      }
+    }
+  }
+}

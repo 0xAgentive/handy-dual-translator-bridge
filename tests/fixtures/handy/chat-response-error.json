@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "Расширение Chrome не подключено к мосту.",
+    "type": "bridge_error",
+    "code": "EXTENSION_NOT_CONNECTED"
+  }
+}

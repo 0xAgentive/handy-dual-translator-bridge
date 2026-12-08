@@ -1,0 +1,3596 @@
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index 8d122e3c90272e770270d681c50e635bd07443b7..20a0a66af76553d1c01031d1e681827142f6bf5f 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -2503,6 +2503,7 @@ dependencies = [
+  "tokio",
+  "transcribe-cpp",
+  "transcribe-rs",
++ "unicode-normalization",
+  "vad-rs",
+  "windows 0.61.3",
+  "winreg 0.55.0",
+@@ -4152,7 +4153,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+ dependencies = [
+  "libc",
+- "windows-sys 0.48.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -7326,6 +7327,15 @@ version = "1.0.24"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+ 
++[[package]]
++name = "unicode-normalization"
++version = "0.1.25"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
++dependencies = [
++ "tinyvec",
++]
++
+ [[package]]
+ name = "unicode-segmentation"
+ version = "1.12.0"
+@@ -7961,7 +7971,7 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.48.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index ea17e8e6a62fd99c067adc2a19be23607d63e86b..796a1d943254911edef0bc79289f41af8f037b5b 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -69,6 +69,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
+ tar = "0.4.44"
+ flate2 = "1.0"
+ sha2 = "0.10"
++unicode-normalization = "0.1"
+ # Whisper-family models run through transcribe-cpp (GGUF/ggml, native backends);
+ # transcribe-rs is now ONNX-only (Parakeet, Moonshine, SenseVoice, GigaAM,
+ # Canary, Cohere). Per-platform backend features are added in the target tables.
+diff --git a/src-tauri/src/acceptance.rs b/src-tauri/src/acceptance.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7f6c5d4fb875797493b4d88dd338bb1aae2d17c
+--- /dev/null
++++ b/src-tauri/src/acceptance.rs
+@@ -0,0 +1,984 @@
++//! Owner-local, metadata-only acceptance telemetry.
++//!
++//! The channel is inert unless all four short-lived environment values are
++//! supplied by the frozen Bridge acceptance wizard. It never writes text,
++//! audio, credentials, window titles, or clipboard content to logs or disk.
++
++use serde_json::{json, Map, Value};
++use sha2::{Digest, Sha256};
++use std::fs::{File, OpenOptions};
++use std::io::{BufRead, BufReader, Write};
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::mpsc::{self, Sender};
++use std::sync::{Arc, Mutex, OnceLock};
++use std::thread;
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++use unicode_normalization::UnicodeNormalization;
++
++const PIPE_ENV: &str = "HANDY_DUAL_TRANSLATOR_ACCEPTANCE_PIPE";
++const SESSION_ENV: &str = "HANDY_DUAL_TRANSLATOR_ACCEPTANCE_SESSION";
++const TOKEN_ENV: &str = "HANDY_DUAL_TRANSLATOR_ACCEPTANCE_TOKEN";
++const HMAC_KEY_ENV: &str = "HANDY_DUAL_TRANSLATOR_ACCEPTANCE_HMAC_KEY";
++const PIPE_PREFIX: &str = "HandyDualTranslatorBridge.Acceptance.v2.handy.";
++const MAX_LINE_BYTES: usize = 32 * 1024;
++const SESSION_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
++
++static TELEMETRY: OnceLock<Arc<Telemetry>> = OnceLock::new();
++static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
++
++struct Telemetry {
++    session_id: String,
++    fingerprint_key: Mutex<Option<[u8; 32]>>,
++    state: Mutex<State>,
++    started: Instant,
++    tx: Sender<String>,
++}
++
++#[derive(Default)]
++struct State {
++    authenticated: bool,
++    case_id: Option<String>,
++    case_mode: Option<String>,
++    content_lane: Option<String>,
++    expected_marker: Option<String>,
++    pending_global_callback: Option<GlobalCallbackAuthority>,
++    callback_sequence: u32,
++    recording_sequence: u32,
++    recording_id: Option<String>,
++    recording_started: Option<Instant>,
++    asr_hmac: Option<String>,
++    request_id: Option<String>,
++    bridge_error_code: Option<String>,
++    insertion_sequence: u32,
++    paste_pending: bool,
++}
++
++struct GlobalCallbackAuthority {
++    binding_id: String,
++    binding_canonical: String,
++    sequence: u32,
++    observed_at: Instant,
++}
++
++pub struct TriggerAuthority {
++    origin: &'static str,
++    callback_sequence: u32,
++}
++
++pub fn initialize() {
++    #[cfg(not(target_os = "windows"))]
++    return;
++
++    #[cfg(target_os = "windows")]
++    {
++        let pipe_name = match take_env(PIPE_ENV) {
++            Some(value) if valid_pipe_name(&value) => value,
++            _ => return,
++        };
++        let session_id = match take_env(SESSION_ENV) {
++            Some(value) if valid_uuid(&value) => value.to_ascii_lowercase(),
++            _ => return,
++        };
++        let mut token = match take_env(TOKEN_ENV) {
++            Some(value) if value.len() >= 40 && value.len() <= 128 => value.into_bytes(),
++            _ => return,
++        };
++        let mut encoded_key = match take_env(HMAC_KEY_ENV) {
++            Some(value) => value,
++            None => return,
++        };
++        let fingerprint_key = match decode_base64_url_32(&encoded_key) {
++            Some(value) => value,
++            None => {
++                encoded_key.clear();
++                token.fill(0);
++                return;
++            }
++        };
++        encoded_key.clear();
++
++        let (tx, rx) = mpsc::channel::<String>();
++        let telemetry = Arc::new(Telemetry {
++            session_id: session_id.clone(),
++            fingerprint_key: Mutex::new(Some(fingerprint_key)),
++            state: Mutex::new(State::default()),
++            started: Instant::now(),
++            tx,
++        });
++        if TELEMETRY.set(telemetry.clone()).is_err() {
++            token.fill(0);
++            return;
++        }
++
++        thread::spawn(move || {
++            let path = format!(r"\\.\pipe\{pipe_name}");
++            let mut connection = None;
++            for _ in 0..100 {
++                match OpenOptions::new().read(true).write(true).open(&path) {
++                    Ok(file) => {
++                        connection = Some(file);
++                        break;
++                    }
++                    Err(_) => thread::sleep(Duration::from_millis(100)),
++                }
++            }
++            let Some(mut file) = connection else {
++                token.fill(0);
++                return;
++            };
++
++            let proof_message = format!("acceptance-pipe-auth-v2|{session_id}|handy");
++            let proof = hmac_sha256_hex(&token, proof_message.as_bytes());
++            let hello = protocol_envelope(
++                &session_id,
++                None,
++                "session_hello",
++                json!({"role":"handy","auth_proof":proof}),
++            );
++            if write_line(&mut file, &hello.to_string()).is_err() {
++                token.fill(0);
++                return;
++            }
++
++            let writer = match file.try_clone() {
++                Ok(value) => value,
++                Err(_) => {
++                    token.fill(0);
++                    return;
++                }
++            };
++            let writer_thread = thread::spawn(move || writer_loop(writer, rx));
++            reader_loop(file, &telemetry, &token);
++            token.fill(0);
++            let _ = writer_thread.join();
++        });
++    }
++}
++
++pub fn global_shortcut_callback(binding_id: &str, binding: &str) {
++    let Some(telemetry) = active() else { return };
++    let (sequence, callbacks_in_window) = {
++        let Ok(mut state) = telemetry.state.lock() else {
++            return;
++        };
++        state.callback_sequence = state.callback_sequence.saturating_add(1).min(16);
++        let sequence = state.callback_sequence;
++        state.pending_global_callback = Some(GlobalCallbackAuthority {
++            binding_id: binding_id.to_string(),
++            binding_canonical: binding.to_string(),
++            sequence,
++            observed_at: Instant::now(),
++        });
++        (sequence, state.callback_sequence)
++    };
++    emit(
++        telemetry,
++        "global_shortcut_callback",
++        None,
++        json!({
++            "binding_canonical": safe_identifier(binding, 64),
++            "callback_sequence": sequence,
++            "callbacks_in_window": callbacks_in_window
++        }),
++    );
++}
++
++pub fn resolve_trigger_authority(binding_id: &str, binding: &str) -> TriggerAuthority {
++    if binding.eq_ignore_ascii_case("CLI") {
++        return TriggerAuthority {
++            origin: "cli",
++            callback_sequence: 0,
++        };
++    }
++    if binding.starts_with("SIG") {
++        return TriggerAuthority {
++            origin: "ipc",
++            callback_sequence: 0,
++        };
++    }
++    if binding.eq_ignore_ascii_case("UI") {
++        return TriggerAuthority {
++            origin: "ui",
++            callback_sequence: 0,
++        };
++    }
++    let Some(telemetry) = active() else {
++        return TriggerAuthority {
++            origin: "unknown",
++            callback_sequence: 0,
++        };
++    };
++    let Ok(mut state) = telemetry.state.lock() else {
++        return TriggerAuthority {
++            origin: "unknown",
++            callback_sequence: 0,
++        };
++    };
++    let matched = state.pending_global_callback.take().filter(|callback| {
++        callback.binding_id == binding_id
++            && callback.binding_canonical.eq_ignore_ascii_case(binding)
++            && callback.observed_at.elapsed() <= Duration::from_secs(5)
++    });
++    matched.map_or(
++        TriggerAuthority {
++            origin: "unknown",
++            callback_sequence: 0,
++        },
++        |callback| TriggerAuthority {
++            origin: "global_shortcut",
++            callback_sequence: callback.sequence,
++        },
++    )
++}
++
++pub fn begin_recording(
++    authority: TriggerAuthority,
++    binding: &str,
++    mode: &str,
++    selected_device: &str,
++) {
++    let Some(telemetry) = active() else { return };
++    let recording_id = new_uuid();
++    let recording_sequence = {
++        let Ok(mut state) = telemetry.state.lock() else {
++            return;
++        };
++        if state.recording_id.is_some() {
++            return;
++        }
++        state.recording_id = Some(recording_id.clone());
++        state.recording_started = Some(Instant::now());
++        state.recording_sequence = state.recording_sequence.saturating_add(1).min(16);
++        state.insertion_sequence = 0;
++        state.paste_pending = false;
++        state.recording_sequence
++    };
++    emit(
++        telemetry,
++        "recording_started",
++        Some(&recording_id),
++        json!({
++            "trigger_origin": authority.origin,
++            "binding_canonical": safe_identifier(binding, 64),
++            "mode": mode,
++            "selected_device_hmac": fingerprint(selected_device).unwrap_or_default(),
++            "sample_rate": 16000,
++            "channels": 1,
++            "recording_sequence": recording_sequence,
++            "callback_sequence": authority.callback_sequence
++        }),
++    );
++}
++
++pub fn audio_capture_completed(samples: usize, stop_reason: &str) {
++    let Some(telemetry) = active() else { return };
++    let (recording_id, duration_ms) = {
++        let Ok(state) = telemetry.state.lock() else {
++            return;
++        };
++        let Some(recording_id) = state.recording_id.clone() else {
++            return;
++        };
++        let elapsed = state
++            .recording_started
++            .map(|started| started.elapsed().as_millis() as u64)
++            .unwrap_or(0);
++        (recording_id, elapsed.max((samples as u64 * 1000) / 16000))
++    };
++    emit(
++        telemetry,
++        "audio_capture_completed",
++        Some(&recording_id),
++        json!({
++            "captured_samples": samples,
++            "duration_ms": duration_ms.min(i32::MAX as u64),
++            "zero_sample": samples == 0,
++            "stop_reason": safe_identifier(stop_reason, 64)
++        }),
++    );
++}
++
++pub fn asr_completed(result: Result<&str, &str>, model_id: &str) {
++    let Some(telemetry) = active() else { return };
++    let recording_id = match recording_id(telemetry) {
++        Some(value) => value,
++        None => return,
++    };
++    let (content_lane, expected_marker) = telemetry
++        .state
++        .lock()
++        .ok()
++        .map(|state| {
++            (
++                state
++                    .content_lane
++                    .clone()
++                    .unwrap_or_else(|| "unbound".to_string()),
++                state.expected_marker.clone(),
++            )
++        })
++        .unwrap_or_else(|| ("unbound".to_string(), None));
++    let (success, transcript_hmac, chars, error_code, marker_hmac, marker_matched) = match result {
++        Ok(text) if !normalize(text).is_empty() => {
++            let value = fingerprint(text);
++            let normalized_text = normalize(text).to_lowercase();
++            let marker_matched = expected_marker
++                .as_deref()
++                .map(|marker| normalized_text.contains(&normalize(marker).to_lowercase()))
++                .unwrap_or(false);
++            let marker_hmac = marker_matched
++                .then(|| expected_marker.as_deref().and_then(fingerprint))
++                .flatten();
++            if let Ok(mut state) = telemetry.state.lock() {
++                state.asr_hmac = value.clone();
++            }
++            (
++                true,
++                value,
++                utf16_len(text),
++                Value::Null,
++                marker_hmac,
++                marker_matched,
++            )
++        }
++        Ok(_) => (false, None, 0, json!("ASR_EMPTY_RESULT"), None, false),
++        Err(code) => (false, None, 0, json!(safe_error_code(code)), None, false),
++    };
++    emit(
++        telemetry,
++        "asr_completed",
++        Some(&recording_id),
++        json!({
++            "transcript_hmac": transcript_hmac,
++            "chars": chars,
++            "model_id": safe_identifier(model_id, 128),
++            "model_version": "handy-0.9.4",
++            "success": success,
++            "error_code": error_code,
++            "content_lane": content_lane,
++            "marker_hmac": marker_hmac,
++            "marker_matched": marker_matched
++        }),
++    );
++}
++
++pub fn postprocess_request_started(source: &str, model_id: &str, provider_id: &str) {
++    let Some(telemetry) = active() else { return };
++    let recording_id = match recording_id(telemetry) {
++        Some(value) => value,
++        None => return,
++    };
++    let request_id = new_uuid();
++    if let Ok(mut state) = telemetry.state.lock() {
++        state.request_id = Some(request_id.clone());
++        state.bridge_error_code = None;
++    }
++    emit(
++        telemetry,
++        "postprocess_request_started",
++        Some(&recording_id),
++        json!({
++            "request_id": request_id,
++            "source_hmac": fingerprint(source).unwrap_or_default(),
++            "model_id": safe_identifier(model_id, 128),
++            "provider_id": safe_identifier(provider_id, 128)
++        }),
++    );
++}
++
++pub fn postprocess_terminal_success(result: &str) {
++    postprocess_terminal(true, None, Some(result));
++}
++
++pub fn postprocess_terminal_failure() -> String {
++    let error = TELEMETRY
++        .get()
++        .and_then(|telemetry| {
++            let mut state = telemetry.state.lock().ok()?;
++            state.bridge_error_code.take()
++        })
++        .unwrap_or_else(|| "POST_PROCESS_FAILED".to_string());
++    postprocess_terminal(false, Some(&error), None);
++    error
++}
++
++fn postprocess_terminal(success: bool, error: Option<&str>, result: Option<&str>) {
++    let Some(telemetry) = active() else { return };
++    let (recording_id, request_id) = {
++        let Ok(state) = telemetry.state.lock() else {
++            return;
++        };
++        let (Some(recording), Some(request)) =
++            (state.recording_id.clone(), state.request_id.clone())
++        else {
++            return;
++        };
++        (recording, request)
++    };
++    emit(
++        telemetry,
++        "postprocess_terminal",
++        Some(&recording_id),
++        json!({
++            "request_id": request_id,
++            "success": success,
++            "error_code": error.map(safe_error_code),
++            "result_hmac": result.and_then(fingerprint),
++            "result_chars": result.map(utf16_len),
++            "fallback_used": false
++        }),
++    );
++}
++
++pub fn paste_attempted(result: &str, paste_method: &str) {
++    paste_event("paste_attempted", result, paste_method, true);
++}
++
++pub fn paste_completed(result: &str, paste_method: &str) {
++    paste_event("paste_completed", result, paste_method, false);
++}
++
++fn paste_event(event_type: &str, result: &str, paste_method: &str, begin: bool) {
++    let Some(telemetry) = active() else { return };
++    let (recording_id, mode, sequence) = {
++        let Ok(mut state) = telemetry.state.lock() else {
++            return;
++        };
++        let Some(recording_id) = state.recording_id.clone() else {
++            return;
++        };
++        if begin {
++            if state.paste_pending {
++                return;
++            }
++            state.insertion_sequence = state.insertion_sequence.saturating_add(1);
++            state.paste_pending = true;
++        } else if !state.paste_pending {
++            return;
++        } else {
++            state.paste_pending = false;
++        }
++        (
++            recording_id,
++            if state.case_mode.as_deref() == Some("ordinary") {
++                "transcribe"
++            } else {
++                "transcribe_with_post_process"
++            },
++            state.insertion_sequence,
++        )
++    };
++    emit(
++        telemetry,
++        event_type,
++        Some(&recording_id),
++        json!({
++            "mode": mode,
++            "result_hmac": fingerprint(result).unwrap_or_default(),
++            "result_chars": utf16_len(result),
++            "paste_method_id": safe_identifier(paste_method, 64),
++            "insertion_sequence": sequence
++        }),
++    );
++}
++
++pub fn notification_emitted(error_code: &str) {
++    let Some(telemetry) = active() else { return };
++    emit(
++        telemetry,
++        "notification_emitted",
++        None,
++        json!({
++            "category": "post_process_failure",
++            "error_code": safe_error_code(error_code),
++            "channel_id": "post_process_failure_overlay"
++        }),
++    );
++}
++
++pub fn recovery_state_created(source: &str) {
++    let Some(telemetry) = active() else { return };
++    emit(
++        telemetry,
++        "recovery_state_created",
++        None,
++        json!({
++            "action_id": "copy_post_process_recovery",
++            "expires_monotonic_ms": monotonic_ms(telemetry).saturating_add(120000),
++            "source_hmac": fingerprint(source).unwrap_or_default()
++        }),
++    );
++}
++
++pub fn current_request_id() -> Option<String> {
++    let telemetry = active()?;
++    telemetry.state.lock().ok()?.request_id.clone()
++}
++
++pub fn record_bridge_error_code(value: &str) {
++    let Some(telemetry) = active() else { return };
++    if let Ok(mut state) = telemetry.state.lock() {
++        state.bridge_error_code = Some(safe_error_code(value));
++    }
++}
++
++pub fn is_case_active() -> bool {
++    active().is_some()
++}
++
++fn active() -> Option<&'static Arc<Telemetry>> {
++    let telemetry = TELEMETRY.get()?;
++    if telemetry.started.elapsed() >= SESSION_LIMIT {
++        return None;
++    }
++    let state = telemetry.state.lock().ok()?;
++    let active = state.authenticated && state.case_id.is_some();
++    drop(state);
++    active.then_some(telemetry)
++}
++
++fn recording_id(telemetry: &Telemetry) -> Option<String> {
++    telemetry.state.lock().ok()?.recording_id.clone()
++}
++
++fn fingerprint(value: &str) -> Option<String> {
++    let telemetry = TELEMETRY.get()?;
++    let key = telemetry.fingerprint_key.lock().ok()?;
++    let key = key.as_ref()?;
++    Some(hmac_sha256_hex(key, normalize(value).as_bytes()))
++}
++
++fn normalize(value: &str) -> String {
++    value
++        .nfc()
++        .collect::<String>()
++        .replace("\r\n", "\n")
++        .replace('\r', "\n")
++}
++
++fn utf16_len(value: &str) -> usize {
++    normalize(value).encode_utf16().count()
++}
++
++fn emit(telemetry: &Telemetry, event_type: &str, recording_id: Option<&str>, payload: Value) {
++    let case_id = match telemetry
++        .state
++        .lock()
++        .ok()
++        .and_then(|state| state.case_id.clone())
++    {
++        Some(value) => value,
++        None => return,
++    };
++    let event = json!({
++        "schema_version":"2.0",
++        "session_id":telemetry.session_id,
++        "case_id":case_id,
++        "event_id":new_uuid(),
++        "recording_session_id":recording_id,
++        "type":event_type,
++        "monotonic_ms":monotonic_ms(telemetry),
++        "payload":payload
++    });
++    let wrapper = protocol_envelope(
++        &telemetry.session_id,
++        event.get("case_id").and_then(Value::as_str),
++        "handy_event",
++        json!({"event":event}),
++    );
++    let serialized = wrapper.to_string();
++    if serialized.len() <= MAX_LINE_BYTES {
++        let _ = telemetry.tx.send(serialized);
++    }
++}
++
++fn reader_loop(file: File, telemetry: &Telemetry, token: &[u8]) {
++    let reader = BufReader::new(file);
++    for line in reader.lines() {
++        let Ok(line) = line else { break };
++        if line.len() > MAX_LINE_BYTES || handle_control(&line, telemetry, token).is_err() {
++            break;
++        }
++    }
++    clear_session(telemetry);
++    let _ = telemetry.tx.send(String::new());
++}
++
++fn handle_control(line: &str, telemetry: &Telemetry, token: &[u8]) -> Result<(), ()> {
++    let root: Value = serde_json::from_str(line).map_err(|_| ())?;
++    let object = root.as_object().ok_or(())?;
++    exact_keys(
++        object,
++        &[
++            "protocol_version",
++            "message_id",
++            "session_id",
++            "case_id",
++            "type",
++            "sent_at",
++            "payload",
++        ],
++    )?;
++    if object.get("protocol_version").and_then(Value::as_str) != Some("2.0")
++        || object.get("session_id").and_then(Value::as_str) != Some(&telemetry.session_id)
++    {
++        return Err(());
++    }
++    let message_type = object.get("type").and_then(Value::as_str).ok_or(())?;
++    let payload = object.get("payload").and_then(Value::as_object).ok_or(())?;
++    let mut state = telemetry.state.lock().map_err(|_| ())?;
++    match message_type {
++        "session_hello" => {
++            exact_keys(payload, &["role", "auth_proof"])?;
++            if state.authenticated || payload.get("role").and_then(Value::as_str) != Some("wizard")
++            {
++                return Err(());
++            }
++            let supplied = payload
++                .get("auth_proof")
++                .and_then(Value::as_str)
++                .ok_or(())?;
++            let message = format!("acceptance-pipe-auth-v2|{}|wizard", telemetry.session_id);
++            if !fixed_time_hex_eq(supplied, &hmac_sha256_hex(token, message.as_bytes())) {
++                return Err(());
++            }
++            state.authenticated = true;
++        }
++        "case_begin" => {
++            exact_keys(
++                payload,
++                &[
++                    "mode",
++                    "observation_window_ms",
++                    "prompt_id",
++                    "target_mode",
++                    "content_lane",
++                    "expected_marker",
++                ],
++            )?;
++            let case_id = object.get("case_id").and_then(Value::as_str).ok_or(())?;
++            let mode = payload.get("mode").and_then(Value::as_str).ok_or(())?;
++            let content_lane = payload
++                .get("content_lane")
++                .and_then(Value::as_str)
++                .ok_or(())?;
++            let expected_marker = payload.get("expected_marker");
++            if !state.authenticated
++                || state.case_id.is_some()
++                || !valid_case_id(case_id)
++                || !matches!(
++                    mode,
++                    "ordinary" | "translated_success" | "translated_failure"
++                )
++                || !matches!(
++                    content_lane,
++                    "physical_marker" | "deterministic_fixture" | "unbound"
++                )
++                || (content_lane == "physical_marker")
++                    != expected_marker.and_then(Value::as_str).is_some()
++                || expected_marker
++                    .and_then(Value::as_str)
++                    .is_some_and(|marker| !valid_marker(marker))
++            {
++                return Err(());
++            }
++            state.case_id = Some(case_id.to_string());
++            state.case_mode = Some(mode.to_string());
++            state.content_lane = Some(content_lane.to_string());
++            state.expected_marker = expected_marker.and_then(Value::as_str).map(str::to_string);
++            state.recording_id = None;
++            state.recording_started = None;
++            state.asr_hmac = None;
++            state.request_id = None;
++            state.bridge_error_code = None;
++            state.pending_global_callback = None;
++            state.callback_sequence = 0;
++            state.recording_sequence = 0;
++            state.insertion_sequence = 0;
++            state.paste_pending = false;
++        }
++        "case_finalize" => {
++            exact_keys(payload, &[])?;
++            let case_id = object.get("case_id").and_then(Value::as_str).ok_or(())?;
++            if state.case_id.as_deref() != Some(case_id) {
++                return Err(());
++            }
++            *state = State {
++                authenticated: true,
++                ..State::default()
++            };
++        }
++        "session_finalize" => {
++            exact_keys(payload, &[])?;
++            drop(state);
++            clear_session(telemetry);
++        }
++        _ => return Err(()),
++    }
++    Ok(())
++}
++
++fn clear_session(telemetry: &Telemetry) {
++    if let Ok(mut state) = telemetry.state.lock() {
++        *state = State::default();
++    }
++    if let Ok(mut key) = telemetry.fingerprint_key.lock() {
++        if let Some(mut bytes) = key.take() {
++            bytes.fill(0);
++        }
++    }
++}
++
++fn writer_loop(mut file: File, rx: mpsc::Receiver<String>) {
++    for line in rx {
++        if line.is_empty() {
++            break;
++        }
++        if write_line(&mut file, &line).is_err() {
++            break;
++        }
++    }
++}
++
++fn write_line(file: &mut File, line: &str) -> std::io::Result<()> {
++    file.write_all(line.as_bytes())?;
++    file.write_all(b"\n")?;
++    file.flush()
++}
++
++fn protocol_envelope(
++    session_id: &str,
++    case_id: Option<&str>,
++    message_type: &str,
++    payload: Value,
++) -> Value {
++    json!({
++        "protocol_version":"2.0",
++        "message_id":new_uuid(),
++        "session_id":session_id,
++        "case_id":case_id,
++        "type":message_type,
++        "sent_at":chrono::Utc::now().to_rfc3339(),
++        "payload":payload
++    })
++}
++
++fn exact_keys(object: &Map<String, Value>, expected: &[&str]) -> Result<(), ()> {
++    if object.len() != expected.len() || !object.keys().all(|key| expected.contains(&key.as_str()))
++    {
++        return Err(());
++    }
++    Ok(())
++}
++
++fn monotonic_ms(telemetry: &Telemetry) -> u64 {
++    telemetry
++        .started
++        .elapsed()
++        .as_millis()
++        .min(u64::MAX as u128) as u64
++}
++
++fn new_uuid() -> String {
++    let counter = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
++    let nanos = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_nanos();
++    let mut digest = Sha256::new();
++    digest.update(std::process::id().to_le_bytes());
++    digest.update(counter.to_le_bytes());
++    digest.update(nanos.to_le_bytes());
++    let mut bytes: [u8; 16] = digest.finalize()[..16].try_into().unwrap_or([0; 16]);
++    bytes[6] = (bytes[6] & 0x0f) | 0x40;
++    bytes[8] = (bytes[8] & 0x3f) | 0x80;
++    format!(
++        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
++        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
++        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
++    )
++}
++
++fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
++    let mut block = [0u8; 64];
++    if key.len() > block.len() {
++        block[..32].copy_from_slice(&Sha256::digest(key));
++    } else {
++        block[..key.len()].copy_from_slice(key);
++    }
++    let mut inner_pad = [0x36u8; 64];
++    let mut outer_pad = [0x5cu8; 64];
++    for index in 0..64 {
++        inner_pad[index] ^= block[index];
++        outer_pad[index] ^= block[index];
++    }
++    let mut inner = Sha256::new();
++    inner.update(inner_pad);
++    inner.update(message);
++    let inner_hash = inner.finalize();
++    let mut outer = Sha256::new();
++    outer.update(outer_pad);
++    outer.update(inner_hash);
++    let result = outer.finalize();
++    block.fill(0);
++    inner_pad.fill(0);
++    outer_pad.fill(0);
++    result.iter().map(|byte| format!("{byte:02x}")).collect()
++}
++
++fn fixed_time_hex_eq(left: &str, right: &str) -> bool {
++    if left.len() != right.len() {
++        return false;
++    }
++    left.as_bytes()
++        .iter()
++        .zip(right.as_bytes())
++        .fold(0u8, |difference, (a, b)| difference | (a ^ b))
++        == 0
++}
++
++fn decode_base64_url_32(value: &str) -> Option<[u8; 32]> {
++    let mut output = Vec::with_capacity(32);
++    let mut accumulator = 0u32;
++    let mut bits = 0u8;
++    for byte in value.bytes() {
++        let decoded = match byte {
++            b'A'..=b'Z' => byte - b'A',
++            b'a'..=b'z' => byte - b'a' + 26,
++            b'0'..=b'9' => byte - b'0' + 52,
++            b'-' => 62,
++            b'_' => 63,
++            _ => return None,
++        } as u32;
++        accumulator = (accumulator << 6) | decoded;
++        bits += 6;
++        while bits >= 8 {
++            bits -= 8;
++            output.push((accumulator >> bits) as u8);
++            accumulator &= (1 << bits) - 1;
++        }
++    }
++    (output.len() == 32)
++        .then(|| output.try_into().ok())
++        .flatten()
++}
++
++fn valid_pipe_name(value: &str) -> bool {
++    value.starts_with(PIPE_PREFIX)
++        && value.len() <= 240
++        && value
++            .chars()
++            .all(|character| character.is_ascii_alphanumeric() || character == '.')
++}
++
++fn valid_uuid(value: &str) -> bool {
++    value.len() == 36
++        && value.bytes().enumerate().all(|(index, byte)| {
++            if [8, 13, 18, 23].contains(&index) {
++                byte == b'-'
++            } else {
++                byte.is_ascii_hexdigit()
++            }
++        })
++}
++
++fn valid_case_id(value: &str) -> bool {
++    value.len() >= 3
++        && value.len() <= 96
++        && value.bytes().enumerate().all(|(index, byte)| {
++            (index == 0 && byte.is_ascii_alphanumeric())
++                || (index > 0
++                    && (byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')))
++        })
++}
++
++fn valid_marker(value: &str) -> bool {
++    value.len() >= 3
++        && value.len() <= 48
++        && value.trim() == value
++        && !value.contains("  ")
++        && value
++            .chars()
++            .all(|character| character.is_alphanumeric() || matches!(character, ' ' | '-'))
++}
++
++fn safe_identifier(value: &str, maximum: usize) -> String {
++    let filtered: String = value
++        .chars()
++        .filter(|character| {
++            character.is_ascii_alphanumeric()
++                || matches!(character, '.' | '_' | '-' | '+' | ':' | '/')
++        })
++        .take(maximum)
++        .collect();
++    if filtered.is_empty() {
++        "unknown".to_string()
++    } else {
++        filtered
++    }
++}
++
++fn safe_error_code(value: &str) -> String {
++    for known in [
++        "WEB_PROVIDER_DISABLED",
++        "TRANSLATION_EMPTY_RESULT",
++        "LOCAL_LANGUAGE_PAIR_UNAVAILABLE",
++        "EXTENSION_NOT_CONNECTED",
++        "TRANSLATION_CANCELLED",
++        "TRANSLATION_TIMEOUT",
++        "BRIDGE_AUTH_FAILED",
++        "POST_PROCESS_FAILED",
++    ] {
++        if value.contains(known) {
++            return known.to_string();
++        }
++    }
++    let candidate = value
++        .split(|character: char| {
++            !(character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_')
++        })
++        .find(|part| part.len() >= 3 && part.len() <= 64)
++        .unwrap_or("POST_PROCESS_FAILED");
++    safe_identifier(candidate, 64)
++}
++
++fn take_env(name: &str) -> Option<String> {
++    let value = std::env::var(name).ok();
++    std::env::remove_var(name);
++    value
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn hmac_matches_rfc_4231_vector() {
++        assert_eq!(
++            hmac_sha256_hex(&[0x0b; 20], b"Hi There"),
++            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
++        );
++    }
++
++    #[test]
++    fn normalization_is_nfc_and_line_stable() {
++        assert_eq!(normalize("  e\u{301}\r\nline\r  "), "  é\nline\n  ");
++        assert_ne!(normalize("  text  "), normalize("text"));
++        assert_eq!(normalize("A\u{200d}B\u{200c}"), "A\u{200d}B\u{200c}");
++    }
++
++    #[test]
++    fn base64_url_key_is_exactly_256_bits() {
++        assert!(decode_base64_url_32("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").is_some());
++        assert!(decode_base64_url_32("AAAA").is_none());
++    }
++
++    #[test]
++    fn telemetry_is_off_without_environment() {
++        std::env::remove_var(PIPE_ENV);
++        std::env::remove_var(SESSION_ENV);
++        std::env::remove_var(TOKEN_ENV);
++        std::env::remove_var(HMAC_KEY_ENV);
++        assert!(TELEMETRY.get().is_none());
++    }
++}
+diff --git a/src-tauri/src/actions.rs b/src-tauri/src/actions.rs
+index 0a428b5cbfa386171778fdb01318617c3c46cc2a..5581351766bacf38b0247f5defa54e66482aa1fb 100644
+--- a/src-tauri/src/actions.rs
++++ b/src-tauri/src/actions.rs
+@@ -1,3 +1,4 @@
++use crate::acceptance;
+ #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+ use crate::apple_intelligence;
+ use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
+@@ -7,11 +8,15 @@ use crate::managers::history::HistoryManager;
+ use crate::managers::model::ModelManager;
+ use crate::managers::transcription::StreamWorkKind;
+ use crate::managers::transcription::TranscriptionManager;
+-use crate::settings::{get_settings, AppSettings, OverlayStyle, APPLE_INTELLIGENCE_PROVIDER_ID};
++use crate::settings::{
++    get_settings, AppSettings, OverlayStyle, PasteMethod, PostProcessingFailurePolicy,
++    APPLE_INTELLIGENCE_PROVIDER_ID,
++};
+ use crate::shortcut;
+ use crate::tray::{change_tray_icon, TrayIconState};
+ use crate::utils::{
+-    self, show_processing_overlay, show_recording_overlay, show_transcribing_overlay,
++    self, show_post_process_failure_overlay, show_processing_overlay, show_recording_overlay,
++    show_transcribing_overlay,
+ };
+ use crate::TranscriptionCoordinator;
+ use ferrous_opencc::{config::BuiltinConfig, OpenCC};
+@@ -19,19 +24,77 @@ use log::{debug, error, warn};
+ use once_cell::sync::Lazy;
+ use std::collections::HashMap;
+ use std::future::Future;
+-use std::sync::Arc;
++use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ use tauri::Manager;
+ use tauri::{AppHandle, Emitter};
++use tauri_plugin_clipboard_manager::ClipboardExt;
+ 
+ const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(25);
+ 
++/// The most recent source text blocked by the fail-closed policy. It is kept
++/// in memory only, replaced by the next blocked request, and consumed by the
++/// explicit recovery-copy command.
++const POST_PROCESS_RECOVERY_TTL: Duration = Duration::from_secs(120);
++
++struct PostProcessRecoveryText {
++    text: String,
++    expires_at: Instant,
++}
++
++static POST_PROCESS_RECOVERY_TEXT: Lazy<Mutex<Option<PostProcessRecoveryText>>> =
++    Lazy::new(|| Mutex::new(None));
++
+ #[derive(Clone, serde::Serialize)]
+ struct RecordingErrorEvent {
+     error_type: String,
+     detail: Option<String>,
+ }
+ 
++#[derive(Clone, serde::Serialize)]
++struct PostProcessFailureEvent {
++    policy: PostProcessingFailurePolicy,
++    recovery_available: bool,
++    copy_succeeded: Option<bool>,
++}
++
++fn replace_post_process_recovery(text: Option<String>) -> Result<(), String> {
++    let mut recovery = POST_PROCESS_RECOVERY_TEXT
++        .lock()
++        .map_err(|_| "Post-processing recovery state is unavailable".to_string())?;
++    *recovery = text.map(|value| PostProcessRecoveryText {
++        text: value,
++        expires_at: Instant::now() + POST_PROCESS_RECOVERY_TTL,
++    });
++    Ok(())
++}
++
++#[tauri::command]
++#[specta::specta]
++pub fn copy_post_process_recovery(app: AppHandle) -> Result<(), String> {
++    let text = {
++        let mut recovery = POST_PROCESS_RECOVERY_TEXT
++            .lock()
++            .map_err(|_| "Post-processing recovery state is unavailable".to_string())?;
++        let value = recovery
++            .take()
++            .ok_or_else(|| "No blocked post-processing text is available".to_string())?;
++        if Instant::now() >= value.expires_at {
++            return Err("Blocked post-processing text has expired".to_string());
++        }
++        value.text
++    };
++
++    if let Err(err) = app.clipboard().write_text(&text) {
++        // Preserve the one-shot recovery action when the clipboard is
++        // temporarily unavailable.
++        let _ = replace_post_process_recovery(Some(text));
++        return Err(format!("Failed to copy blocked text: {err}"));
++    }
++
++    Ok(())
++}
++
+ /// Drop guard that notifies the [`TranscriptionCoordinator`] when the
+ /// transcription pipeline finishes — whether it completes normally or panics.
+ struct FinishGuard(AppHandle);
+@@ -62,6 +125,11 @@ fn strip_invisible_chars(s: &str) -> String {
+     s.replace(['\u{200B}', '\u{200C}', '\u{200D}', '\u{FEFF}'], "")
+ }
+ 
++fn usable_post_process_content(s: &str) -> Option<String> {
++    let content = strip_invisible_chars(s);
++    (!content.trim().is_empty()).then_some(content)
++}
++
+ /// Build a system prompt from the user's prompt template.
+ /// Removes `${output}` placeholder since the transcription is sent as the user message.
+ fn build_system_prompt(prompt_template: &str) -> String {
+@@ -101,6 +169,17 @@ fn should_use_streaming_overlay(style: OverlayStyle, is_streaming: bool) -> bool
+     style == OverlayStyle::Live && is_streaming
+ }
+ 
++fn paste_method_id(method: PasteMethod) -> &'static str {
++    match method {
++        PasteMethod::CtrlV => "ctrl_v",
++        PasteMethod::Direct => "direct",
++        PasteMethod::None => "none",
++        PasteMethod::ShiftInsert => "shift_insert",
++        PasteMethod::CtrlShiftV => "ctrl_shift_v",
++        PasteMethod::ExternalScript => "external_script",
++    }
++}
++
+ async fn post_process_transcription(settings: &AppSettings, transcription: &str) -> Option<String> {
+     if is_blank_transcription(transcription) {
+         debug!("Post-processing skipped because the transcription is empty");
+@@ -157,6 +236,8 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+         return None;
+     }
+ 
++    acceptance::postprocess_request_started(transcription, &model, &provider.id);
++
+     debug!(
+         "Starting LLM post-processing with provider '{}' (model: {})",
+         provider.id, model
+@@ -208,16 +289,15 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+                     token_limit,
+                 ) {
+                     Ok(result) => {
+-                        if result.trim().is_empty() {
+-                            debug!("Apple Intelligence returned an empty response");
+-                            None
+-                        } else {
+-                            let result = strip_invisible_chars(&result);
++                        if let Some(result) = usable_post_process_content(&result) {
+                             debug!(
+                                 "Apple Intelligence post-processing succeeded. Output length: {} chars",
+                                 result.len()
+                             );
+                             Some(result)
++                        } else {
++                            debug!("Apple Intelligence returned an empty response");
++                            None
+                         }
+                     }
+                     Err(err) => {
+@@ -266,24 +346,25 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+                         if let Some(transcription_value) =
+                             json.get(TRANSCRIPTION_FIELD).and_then(|t| t.as_str())
+                         {
+-                            let result = strip_invisible_chars(transcription_value);
+-                            debug!(
+-                                "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
+-                                provider.id,
+-                                result.len()
+-                            );
+-                            return Some(result);
++                            if let Some(result) = usable_post_process_content(transcription_value) {
++                                debug!(
++                                    "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
++                                    provider.id,
++                                    result.len()
++                                );
++                                return Some(result);
++                            }
++
++                            error!("Structured output response contains an empty transcription");
++                            return None;
+                         } else {
+                             error!("Structured output response missing 'transcription' field");
+-                            return Some(strip_invisible_chars(&content));
++                            return None;
+                         }
+                     }
+                     Err(e) => {
+-                        error!(
+-                            "Failed to parse structured output JSON: {}. Returning raw content.",
+-                            e
+-                        );
+-                        return Some(strip_invisible_chars(&content));
++                        error!("Failed to parse structured output JSON: {}", e);
++                        return None;
+                     }
+                 }
+             }
+@@ -296,6 +377,9 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+                     "Structured output failed for provider '{}': {}. Falling back to legacy mode.",
+                     provider.id, e
+                 );
++                if acceptance::is_case_active() {
++                    return None;
++                }
+                 // Fall through to legacy mode below
+             }
+         }
+@@ -316,13 +400,17 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+     .await
+     {
+         Ok(Some(content)) => {
+-            let content = strip_invisible_chars(&content);
+-            debug!(
+-                "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
+-                provider.id,
+-                content.len()
+-            );
+-            Some(content)
++            if let Some(content) = usable_post_process_content(&content) {
++                debug!(
++                    "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
++                    provider.id,
++                    content.len()
++                );
++                Some(content)
++            } else {
++                error!("LLM API response contains empty post-processing content");
++                None
++            }
+         }
+         Ok(None) => {
+             error!("LLM API response has no content");
+@@ -330,9 +418,8 @@ async fn post_process_transcription(settings: &AppSettings, transcription: &str)
+         }
+         Err(e) => {
+             error!(
+-                "LLM post-processing failed for provider '{}': {}. Falling back to original transcription.",
+-                provider.id,
+-                e
++                "LLM post-processing failed for provider '{}': {}",
++                provider.id, e
+             );
+             None
+         }
+@@ -391,6 +478,22 @@ pub(crate) struct ProcessedTranscription {
+     pub final_text: String,
+     pub post_processed_text: Option<String>,
+     pub post_process_prompt: Option<String>,
++    pub post_process_failure_policy: Option<PostProcessingFailurePolicy>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum OutputAction {
++    Paste,
++    Block,
++    Copy,
++}
++
++fn output_action(failure_policy: Option<PostProcessingFailurePolicy>) -> OutputAction {
++    match failure_policy {
++        Some(PostProcessingFailurePolicy::Block) => OutputAction::Block,
++        Some(PostProcessingFailurePolicy::CopyOriginal) => OutputAction::Copy,
++        None | Some(PostProcessingFailurePolicy::InsertOriginal) => OutputAction::Paste,
++    }
+ }
+ 
+ /// Resolve the persisted language *intent* into the language the currently-loaded
+@@ -423,6 +526,7 @@ pub(crate) async fn process_transcription_output(
+     let mut final_text = transcription.to_string();
+     let mut post_processed_text: Option<String> = None;
+     let mut post_process_prompt: Option<String> = None;
++    let mut post_process_failure_policy: Option<PostProcessingFailurePolicy> = None;
+ 
+     // Resolve the language the transcription actually ran in (the persisted
+     // intent coerced against the loaded model's capabilities) so OpenCC keys off
+@@ -436,6 +540,7 @@ pub(crate) async fn process_transcription_output(
+ 
+     if post_process {
+         if let Some(processed_text) = post_process_transcription(&settings, &final_text).await {
++            let _ = replace_post_process_recovery(None);
+             post_processed_text = Some(processed_text.clone());
+             final_text = processed_text;
+ 
+@@ -448,6 +553,8 @@ pub(crate) async fn process_transcription_output(
+                     post_process_prompt = Some(prompt.prompt.clone());
+                 }
+             }
++        } else {
++            post_process_failure_policy = Some(settings.post_processing_failure_policy);
+         }
+     } else if final_text != transcription {
+         post_processed_text = Some(final_text.clone());
+@@ -457,11 +564,12 @@ pub(crate) async fn process_transcription_output(
+         final_text,
+         post_processed_text,
+         post_process_prompt,
++        post_process_failure_policy,
+     }
+ }
+ 
+ impl ShortcutAction for TranscribeAction {
+-    fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
++    fn start(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str) {
+         let start_time = Instant::now();
+         debug!("TranscribeAction::start called for binding: {}", binding_id);
+ 
+@@ -578,6 +686,18 @@ impl ShortcutAction for TranscribeAction {
+         }
+ 
+         if recording_error.is_none() {
++            let trigger_authority =
++                acceptance::resolve_trigger_authority(&binding_id, shortcut_str);
++            let mode = if self.post_process {
++                "transcribe_with_post_process"
++            } else {
++                "transcribe"
++            };
++            let selected_device = settings
++                .selected_microphone
++                .as_deref()
++                .unwrap_or("system_default_input");
++            acceptance::begin_recording(trigger_authority, shortcut_str, mode, selected_device);
+             // Dynamically register the cancel shortcut in a separate task to avoid deadlock
+             shortcut::register_cancel_shortcut(app);
+         } else {
+@@ -646,6 +766,7 @@ impl ShortcutAction for TranscribeAction {
+         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
+         let post_process = self.post_process;
+         let cancel_generation = rm.cancel_generation();
++        let asr_model_id = get_settings(app).selected_model;
+ 
+         tauri::async_runtime::spawn(async move {
+             let _guard = FinishGuard(ah.clone());
+@@ -656,6 +777,7 @@ impl ShortcutAction for TranscribeAction {
+ 
+             let stop_recording_time = Instant::now();
+             if let Some(samples) = rm.stop_recording(&binding_id, cancel_generation) {
++                acceptance::audio_capture_completed(samples.len(), "hotkey_stop");
+                 debug!(
+                     "Recording stopped and samples retrieved in {:?}, sample count: {}",
+                     stop_recording_time.elapsed(),
+@@ -737,10 +859,11 @@ impl ShortcutAction for TranscribeAction {
+ 
+                     match transcription_result {
+                         Ok(transcription) => {
++                            acceptance::asr_completed(Ok(&transcription), &asr_model_id);
+                             debug!(
+-                                "Transcription completed in {:?}: '{}'",
++                                "Transcription completed in {:?} ({} chars)",
+                                 transcription_time.elapsed(),
+-                                transcription
++                                transcription.chars().count()
+                             );
+ 
+                             if post_process {
+@@ -769,11 +892,58 @@ impl ShortcutAction for TranscribeAction {
+                                 return;
+                             }
+ 
+-                            // Save to history if WAV was saved
++                            let failure_policy = processed.post_process_failure_policy;
++                            let acceptance_failure_code = if post_process {
++                                if failure_policy.is_some() {
++                                    Some(acceptance::postprocess_terminal_failure())
++                                } else {
++                                    acceptance::postprocess_terminal_success(&processed.final_text);
++                                    None
++                                }
++                            } else {
++                                None
++                            };
++                            let action = output_action(failure_policy);
++                            let show_failure = failure_policy.is_some();
++                            let acceptance_source = processed.final_text.clone();
++                            let mut recovery_available = false;
++
++                            if let Some(policy) = failure_policy {
++                                recovery_available = if policy == PostProcessingFailurePolicy::Block
++                                {
++                                    replace_post_process_recovery(Some(
++                                        processed.final_text.clone(),
++                                    ))
++                                    .is_ok()
++                                } else {
++                                    let _ = replace_post_process_recovery(None);
++                                    false
++                                };
++
++                                if policy != PostProcessingFailurePolicy::CopyOriginal {
++                                    let _ = ah.emit(
++                                        "post-process-failure",
++                                        PostProcessFailureEvent {
++                                            policy,
++                                            recovery_available,
++                                            copy_succeeded: None,
++                                        },
++                                    );
++                                }
++                            }
++
++                            // Do not persist source text when the selected policy
++                            // prevents insertion. The audio remains retryable, and
++                            // `block` keeps only the bounded volatile recovery copy.
+                             if wav_saved {
++                                let history_text = if action == OutputAction::Paste {
++                                    transcription
++                                } else {
++                                    String::new()
++                                };
+                                 if let Err(err) = hm.save_entry(
+                                     file_name,
+-                                    transcription,
++                                    history_text,
+                                     post_process,
+                                     processed.post_processed_text.clone(),
+                                     processed.post_process_prompt.clone(),
+@@ -782,43 +952,122 @@ impl ShortcutAction for TranscribeAction {
+                                 }
+                             }
+ 
+-                            if processed.final_text.is_empty() {
+-                                utils::hide_recording_overlay(&ah);
+-                                change_tray_icon(&ah, TrayIconState::Idle);
+-                            } else {
+-                                let ah_clone = ah.clone();
+-                                let paste_time = Instant::now();
+-                                let final_text = processed.final_text;
+-                                let rm_for_paste = Arc::clone(&rm);
+-                                ah.run_on_main_thread(move || {
+-                                    if rm_for_paste.was_cancelled_since(cancel_generation) {
+-                                        debug!("Transcription operation cancelled before paste");
+-                                        utils::hide_recording_overlay(&ah_clone);
+-                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
+-                                        return;
+-                                    }
+-
+-                                    match utils::paste(final_text, ah_clone.clone()) {
+-                                        Ok(()) => debug!(
+-                                            "Text pasted successfully in {:?}",
+-                                            paste_time.elapsed()
+-                                        ),
+-                                        Err(e) => {
+-                                            error!("Failed to paste transcription: {}", e);
+-                                            let _ = ah_clone.emit("paste-error", ());
++                            match action {
++                                OutputAction::Block => {
++                                    debug!("Post-processing failure blocked text insertion");
++                                    show_post_process_failure_overlay(&ah, false);
++                                    if let Some(error_code) = acceptance_failure_code.as_deref() {
++                                        acceptance::notification_emitted(error_code);
++                                        if recovery_available {
++                                            acceptance::recovery_state_created(&acceptance_source);
+                                         }
+                                     }
+-                                    utils::hide_recording_overlay(&ah_clone);
+-                                    change_tray_icon(&ah_clone, TrayIconState::Idle);
+-                                })
+-                                .unwrap_or_else(|e| {
+-                                    error!("Failed to run paste on main thread: {:?}", e);
++                                    change_tray_icon(&ah, TrayIconState::Idle);
++                                }
++                                OutputAction::Copy => {
++                                    let ah_clone = ah.clone();
++                                    let final_text = processed.final_text;
++                                    let rm_for_copy = Arc::clone(&rm);
++                                    ah.run_on_main_thread(move || {
++                                        if rm_for_copy.was_cancelled_since(cancel_generation) {
++                                            debug!(
++                                                "Transcription operation cancelled before recovery copy"
++                                            );
++                                            utils::hide_recording_overlay(&ah_clone);
++                                            change_tray_icon(&ah_clone, TrayIconState::Idle);
++                                            return;
++                                        }
++
++                                        let copy_succeeded = ah_clone
++                                            .clipboard()
++                                            .write_text(&final_text)
++                                            .map(|_| true)
++                                            .unwrap_or_else(|err| {
++                                                error!(
++                                                    "Failed to copy post-processing recovery text: {}",
++                                                    err
++                                                );
++                                                false
++                                            });
++                                        let _ = ah_clone.emit(
++                                            "post-process-failure",
++                                            PostProcessFailureEvent {
++                                                policy: PostProcessingFailurePolicy::CopyOriginal,
++                                                recovery_available: false,
++                                                copy_succeeded: Some(copy_succeeded),
++                                            },
++                                        );
++                                        show_post_process_failure_overlay(&ah_clone, false);
++                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
++                                    })
++                                    .unwrap_or_else(|e| {
++                                        error!(
++                                            "Failed to run recovery copy on main thread: {:?}",
++                                            e
++                                        );
++                                        utils::hide_recording_overlay(&ah);
++                                        change_tray_icon(&ah, TrayIconState::Idle);
++                                    });
++                                }
++                                OutputAction::Paste if processed.final_text.is_empty() => {
+                                     utils::hide_recording_overlay(&ah);
+                                     change_tray_icon(&ah, TrayIconState::Idle);
+-                                });
++                                }
++                                OutputAction::Paste => {
++                                    let ah_clone = ah.clone();
++                                    let paste_time = Instant::now();
++                                    let final_text = processed.final_text;
++                                    let rm_for_paste = Arc::clone(&rm);
++                                    ah.run_on_main_thread(move || {
++                                        if rm_for_paste.was_cancelled_since(cancel_generation) {
++                                            debug!(
++                                                "Transcription operation cancelled before paste"
++                                            );
++                                            utils::hide_recording_overlay(&ah_clone);
++                                            change_tray_icon(&ah_clone, TrayIconState::Idle);
++                                            return;
++                                        }
++
++                                        let paste_method =
++                                            paste_method_id(get_settings(&ah_clone).paste_method);
++                                        acceptance::paste_attempted(&final_text, paste_method);
++                                        let acceptance_result = final_text.clone();
++                                        let paste_succeeded =
++                                            match utils::paste(final_text, ah_clone.clone()) {
++                                                Ok(()) => {
++                                                    acceptance::paste_completed(
++                                                        &acceptance_result,
++                                                        paste_method,
++                                                    );
++                                                    debug!(
++                                                        "Text pasted successfully in {:?}",
++                                                        paste_time.elapsed()
++                                                    );
++                                                    true
++                                                }
++                                                Err(e) => {
++                                                    error!("Failed to paste transcription: {}", e);
++                                                    let _ = ah_clone.emit("paste-error", ());
++                                                    false
++                                                }
++                                            };
++                                        if show_failure && paste_succeeded {
++                                            show_post_process_failure_overlay(&ah_clone, true);
++                                        } else {
++                                            utils::hide_recording_overlay(&ah_clone);
++                                        }
++                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
++                                    })
++                                    .unwrap_or_else(|e| {
++                                        error!("Failed to run paste on main thread: {:?}", e);
++                                        utils::hide_recording_overlay(&ah);
++                                        change_tray_icon(&ah, TrayIconState::Idle);
++                                    });
++                                }
+                             }
+                         }
+                         Err(err) => {
++                            acceptance::asr_completed(Err("ASR_FAILED"), &asr_model_id);
+                             if rm.was_cancelled_since(cancel_generation) {
+                                 debug!(
+                                     "Transcription operation cancelled after transcription error"
+@@ -927,8 +1176,11 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{complete_unless_cancelled, is_blank_transcription, should_use_streaming_overlay};
+-    use crate::settings::OverlayStyle;
++    use super::{
++        complete_unless_cancelled, is_blank_transcription, output_action,
++        should_use_streaming_overlay, usable_post_process_content, OutputAction,
++    };
++    use crate::settings::{OverlayStyle, PostProcessingFailurePolicy};
+     use std::future;
+     use std::sync::atomic::{AtomicBool, Ordering};
+     use std::sync::Arc;
+@@ -948,6 +1200,34 @@ mod tests {
+         assert!(!is_blank_transcription("  hello  "));
+     }
+ 
++    #[test]
++    fn empty_and_invisible_post_process_results_are_failures() {
++        assert_eq!(usable_post_process_content(""), None);
++        assert_eq!(usable_post_process_content(" \t\r\n "), None);
++        assert_eq!(usable_post_process_content("\u{200B}\u{FEFF}"), None);
++        assert_eq!(
++            usable_post_process_content(" translated "),
++            Some(" translated ".to_string())
++        );
++    }
++
++    #[test]
++    fn each_failure_policy_has_one_explicit_output_action() {
++        assert_eq!(
++            output_action(Some(PostProcessingFailurePolicy::InsertOriginal)),
++            OutputAction::Paste
++        );
++        assert_eq!(
++            output_action(Some(PostProcessingFailurePolicy::Block)),
++            OutputAction::Block
++        );
++        assert_eq!(
++            output_action(Some(PostProcessingFailurePolicy::CopyOriginal)),
++            OutputAction::Copy
++        );
++        assert_eq!(output_action(None), OutputAction::Paste);
++    }
++
+     #[test]
+     fn completed_operation_returns_its_output() {
+         let result = tauri::async_runtime::block_on(complete_unless_cancelled(
+diff --git a/src-tauri/src/commands/history.rs b/src-tauri/src/commands/history.rs
+index 3792f6f1d6352c82470e80485da2ba9078538216..cce4f2560cbf25bd48441867ed902e7776351381 100644
+--- a/src-tauri/src/commands/history.rs
++++ b/src-tauri/src/commands/history.rs
+@@ -95,15 +95,28 @@ pub async fn retry_history_entry_transcription(
+ 
+     let processed =
+         process_transcription_output(&app, &transcription, entry.post_process_requested).await;
++    let failure_policy = processed.post_process_failure_policy;
++    let history_transcription = match failure_policy {
++        Some(crate::settings::PostProcessingFailurePolicy::Block)
++        | Some(crate::settings::PostProcessingFailurePolicy::CopyOriginal) => String::new(),
++        None | Some(crate::settings::PostProcessingFailurePolicy::InsertOriginal) => transcription,
++    };
+     history_manager
+         .update_transcription(
+             id,
+-            transcription,
++            history_transcription,
+             processed.post_processed_text,
+             processed.post_process_prompt,
+         )
+-        .map(|_| ())
+-        .map_err(|e| e.to_string())
++        .map_err(|e| e.to_string())?;
++
++    if failure_policy.is_some() {
++        return Err(
++            "Post-processing failed; history was not populated with source text".to_string(),
++        );
++    }
++
++    Ok(())
+ }
+ 
+ #[tauri::command]
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 9d931216b98b27d1e762bd5445db3553d0ce9705..acb5ffd9c152d5e6584501fe1e82e8b2b73cda65 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -1,3 +1,4 @@
++mod acceptance;
+ mod actions;
+ #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+ mod apple_intelligence;
+@@ -564,6 +565,7 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
+ pub fn run(cli_args: CliArgs) {
+     // Detect portable mode before anything else
+     portable::init();
++    acceptance::initialize();
+ 
+     // Parse console logging directives from RUST_LOG, falling back to info-level logging
+     // when the variable is unset
+@@ -597,6 +599,7 @@ pub fn run(cli_args: CliArgs) {
+             shortcut::change_auto_submit_setting,
+             shortcut::change_auto_submit_key_setting,
+             shortcut::change_post_process_enabled_setting,
++            shortcut::change_post_processing_failure_policy_setting,
+             shortcut::change_experimental_enabled_setting,
+             shortcut::change_post_process_base_url_setting,
+             shortcut::change_post_process_api_key_setting,
+@@ -607,6 +610,7 @@ pub fn run(cli_args: CliArgs) {
+             shortcut::update_post_process_prompt,
+             shortcut::delete_post_process_prompt,
+             shortcut::set_post_process_selected_prompt,
++            actions::copy_post_process_recovery,
+             shortcut::update_custom_words,
+             shortcut::suspend_binding,
+             shortcut::resume_binding,
+diff --git a/src-tauri/src/llm_client.rs b/src-tauri/src/llm_client.rs
+index 2a06e1736e262dd345b630c36c41e7c4f006d0cb..9e85d4c91d32629f615654c28655377198423718 100644
+--- a/src-tauri/src/llm_client.rs
++++ b/src-tauri/src/llm_client.rs
+@@ -1,3 +1,4 @@
++use crate::acceptance;
+ use crate::settings::PostProcessProvider;
+ use log::debug;
+ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
+@@ -74,6 +75,15 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
+         HeaderValue::from_static("Handy/1.0 (+https://github.com/cjpais/Handy)"),
+     );
+     headers.insert("X-Title", HeaderValue::from_static("Handy"));
++    if provider.id == "custom" && provider.base_url.starts_with("http://127.0.0.1:") {
++        if let Some(request_id) = acceptance::current_request_id() {
++            headers.insert(
++                "X-Handy-Acceptance-Request-Id",
++                HeaderValue::from_str(&request_id)
++                    .map_err(|e| format!("Invalid acceptance request id: {e}"))?,
++            );
++        }
++    }
+ 
+     // Provider-specific auth headers
+     if !api_key.is_empty() {
+@@ -192,7 +202,10 @@ pub async fn send_chat_completion_with_schema(
+         .json(&request_body)
+         .send()
+         .await
+-        .map_err(|e| format!("HTTP request failed: {}", e))?;
++        .map_err(|e| {
++            acceptance::record_bridge_error_code("POST_PROCESS_FAILED");
++            format!("HTTP request failed: {}", e)
++        })?;
+ 
+     let status = response.status();
+     if !status.is_success() {
+@@ -200,6 +213,7 @@ pub async fn send_chat_completion_with_schema(
+             .text()
+             .await
+             .unwrap_or_else(|_| "Failed to read error response".to_string());
++        acceptance::record_bridge_error_code(&error_text);
+         return Err(format!(
+             "API request failed with status {}: {}",
+             status, error_text
+diff --git a/src-tauri/src/overlay.rs b/src-tauri/src/overlay.rs
+index c4e4be1f8e936cf87e28363f4ed86187cf596303..5a8fc5757726e3c05bc6e420910f19f0921a266d 100644
+--- a/src-tauri/src/overlay.rs
++++ b/src-tauri/src/overlay.rs
+@@ -60,6 +60,7 @@ fn overlay_dimensions(state: &str) -> (f64, f64) {
+ }
+ 
+ static LAST_MIC_LEVEL_EMIT: AtomicU64 = AtomicU64::new(0);
++static OVERLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
+ const EMIT_THROTTLE_MS: u64 = 33; // ~30 FPS
+ 
+ #[cfg(target_os = "macos")]
+@@ -305,7 +306,7 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
+     .always_on_top(true)
+     .skip_taskbar(true)
+     .transparent(true)
+-    .focusable(false)
++    .focusable(true)
+     .focused(false)
+     .visible(false);
+ 
+@@ -372,17 +373,24 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
+     }
+ }
+ 
+-fn show_overlay_state(app_handle: &AppHandle, state: &str) {
++fn show_overlay_state(app_handle: &AppHandle, state: &str) -> u64 {
++    let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
++
+     // Whether the overlay shows at all is governed by overlay_style; position
+     // only chooses Top vs Bottom placement.
+     let settings = settings::get_settings(app_handle);
+     if settings.overlay_style == OverlayStyle::None {
+-        return;
++        return generation;
+     }
+ 
+     // Size the overlay for this state (compact vs. streaming), then position it.
+     let (width, height) = overlay_dimensions(state);
+     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
++        let _ = overlay_window.set_title(if state == "post_process_failure" {
++            "Handy - translation blocked - recovery available"
++        } else {
++            "Handy recording status"
++        });
+         #[cfg(target_os = "linux")]
+         update_gtk_layer_shell_anchors(&overlay_window);
+ 
+@@ -418,6 +426,8 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
+             show_elapsed
+         );
+     }
++
++    generation
+ }
+ 
+ /// Shows the recording overlay window with fade-in animation
+@@ -440,6 +450,24 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
+     show_overlay_state(app_handle, "processing");
+ }
+ 
++/// Shows a bounded, non-activating failure notice. The generation guard keeps
++/// an old timer from hiding a newer recording overlay.
++pub fn show_post_process_failure_overlay(app_handle: &AppHandle, original_inserted: bool) {
++    let state = if original_inserted {
++        "post_process_fallback"
++    } else {
++        "post_process_failure"
++    };
++    let generation = show_overlay_state(app_handle, state);
++    let app = app_handle.clone();
++    tauri::async_runtime::spawn(async move {
++        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
++        if OVERLAY_GENERATION.load(Ordering::Acquire) == generation {
++            hide_recording_overlay(&app);
++        }
++    });
++}
++
+ /// Updates the overlay window position based on current settings
+ pub fn update_overlay_position(app_handle: &AppHandle) {
+     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
+@@ -461,6 +489,7 @@ pub fn update_overlay_position(app_handle: &AppHandle) {
+ 
+ /// Hides the recording overlay window with fade-out animation
+ pub fn hide_recording_overlay(app_handle: &AppHandle) {
++    let hide_generation = OVERLAY_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+     // Always hide the overlay regardless of settings - if setting was changed while recording,
+     // we still want to hide it properly
+     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
+@@ -470,7 +499,9 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
+         let window_clone = overlay_window.clone();
+         std::thread::spawn(move || {
+             std::thread::sleep(std::time::Duration::from_millis(300));
+-            let _ = window_clone.hide();
++            if OVERLAY_GENERATION.load(Ordering::Acquire) == hide_generation {
++                let _ = window_clone.hide();
++            }
+         });
+     }
+ }
+diff --git a/src-tauri/src/settings.rs b/src-tauri/src/settings.rs
+index 5fa6279f0e2d38c82d8d449c3e35e4d335ec6972..35deeddad3ad9597885d7ab2aeae1cdfa3419bf4 100644
+--- a/src-tauri/src/settings.rs
++++ b/src-tauri/src/settings.rs
+@@ -163,6 +163,18 @@ pub enum ClipboardHandling {
+     CopyToClipboard,
+ }
+ 
++/// Controls what Handy does when a requested post-processing operation fails.
++/// `InsertOriginal` preserves the behavior of Handy releases before this field
++/// was introduced.
++#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
++#[serde(rename_all = "snake_case")]
++pub enum PostProcessingFailurePolicy {
++    #[default]
++    InsertOriginal,
++    Block,
++    CopyOriginal,
++}
++
+ #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+ #[serde(rename_all = "snake_case")]
+ pub enum AutoSubmitKey {
+@@ -424,6 +436,8 @@ pub struct AppSettings {
+     #[serde(default)]
+     pub post_process_selected_prompt_id: Option<String>,
+     #[serde(default)]
++    pub post_processing_failure_policy: PostProcessingFailurePolicy,
++    #[serde(default)]
+     pub mute_while_recording: bool,
+     #[serde(default)]
+     pub append_trailing_space: bool,
+@@ -470,7 +484,7 @@ fn default_model() -> String {
+     "".to_string()
+ }
+ 
+-const CURRENT_SETTINGS_SCHEMA_VERSION: u32 = 1;
++const CURRENT_SETTINGS_SCHEMA_VERSION: u32 = 2;
+ 
+ fn default_settings_schema_version() -> u32 {
+     CURRENT_SETTINGS_SCHEMA_VERSION
+@@ -875,6 +889,7 @@ pub fn get_default_settings() -> AppSettings {
+         post_process_models: default_post_process_models(),
+         post_process_prompts: default_post_process_prompts(),
+         post_process_selected_prompt_id: None,
++        post_processing_failure_policy: PostProcessingFailurePolicy::default(),
+         mute_while_recording: false,
+         append_trailing_space: false,
+         app_language: default_app_language(),
+@@ -1058,6 +1073,13 @@ fn apply_settings_migrations(
+             settings.transcribe_accelerator = TranscribeAcceleratorSetting::Auto;
+             settings.transcribe_gpu_device = default_transcribe_gpu_device();
+         }
++        updated = true;
++    }
++
++    if stored_schema_version < 2 {
++        // Existing users keep Handy's historical behavior. Integrations that
++        // require fail-closed insertion must opt in to `block` explicitly.
++        settings.post_processing_failure_policy = PostProcessingFailurePolicy::InsertOriginal;
+         settings.settings_schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
+         updated = true;
+     }
+@@ -1137,7 +1159,7 @@ mod tests {
+ 
+     /// Frozen snapshot of a real v0.9.0-era settings store, as written to
+     /// disk. This pins backwards compatibility: it must always parse strictly
+-    /// (no salvage) and require no migration rewrite.
++    /// (no salvage) and migrate to the backwards-compatible failure policy.
+     ///
+     /// If a schema change breaks this test, do NOT just update the fixture —
+     /// it stands in for the stores on users' machines. Add a
+@@ -1249,8 +1271,42 @@ mod tests {
+         assert_eq!(settings.log_level, LogLevel::Debug);
+         assert_eq!(settings.sound_theme, SoundTheme::Pop);
+ 
+-        // A current-format store must not be rewritten on every read.
+-        assert!(!apply_settings_migrations(&mut settings, &stored));
++        assert!(apply_settings_migrations(&mut settings, &stored));
++        assert_eq!(
++            settings.post_processing_failure_policy,
++            PostProcessingFailurePolicy::InsertOriginal
++        );
++        assert_eq!(
++            settings.settings_schema_version,
++            CURRENT_SETTINGS_SCHEMA_VERSION
++        );
++    }
++
++    #[test]
++    fn post_processing_failure_policy_defaults_to_insert_original() {
++        let settings: AppSettings = serde_json::from_value(serde_json::json!({}))
++            .expect("missing policy should use the backwards-compatible default");
++        assert_eq!(
++            settings.post_processing_failure_policy,
++            PostProcessingFailurePolicy::InsertOriginal
++        );
++    }
++
++    #[test]
++    fn post_processing_failure_policy_round_trips_all_variants() {
++        for (serialized, expected) in [
++            (
++                "insert_original",
++                PostProcessingFailurePolicy::InsertOriginal,
++            ),
++            ("block", PostProcessingFailurePolicy::Block),
++            ("copy_original", PostProcessingFailurePolicy::CopyOriginal),
++        ] {
++            let policy: PostProcessingFailurePolicy =
++                serde_json::from_value(serde_json::json!(serialized)).unwrap();
++            assert_eq!(policy, expected);
++            assert_eq!(serde_json::to_value(policy).unwrap(), serialized);
++        }
+     }
+ 
+     #[test]
+diff --git a/src-tauri/src/shortcut/handler.rs b/src-tauri/src/shortcut/handler.rs
+index c0ab7f355bf22bbcd0aedc4d4e831d564817f0d7..87f67a361e842b8b48f989de0780f05947355eec 100644
+--- a/src-tauri/src/shortcut/handler.rs
++++ b/src-tauri/src/shortcut/handler.rs
+@@ -7,6 +7,7 @@ use log::warn;
+ use std::sync::Arc;
+ use tauri::{AppHandle, Manager};
+ 
++use crate::acceptance;
+ use crate::actions::ACTION_MAP;
+ use crate::managers::audio::AudioRecordingManager;
+ use crate::settings::get_settings;
+@@ -36,6 +37,9 @@ pub fn handle_shortcut_event(
+ 
+     // Transcribe bindings are handled by the coordinator.
+     if is_transcribe_binding(binding_id) {
++        if is_pressed {
++            acceptance::global_shortcut_callback(binding_id, hotkey_string);
++        }
+         if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
+             coordinator.send_input(binding_id, hotkey_string, is_pressed, settings.push_to_talk);
+         } else {
+diff --git a/src-tauri/src/shortcut/mod.rs b/src-tauri/src/shortcut/mod.rs
+index e20edfc26fe67f3ef1468fc8cee15855fb144994..b5d2de3fa9e462324fc8f0ea96afe514b6ed870b 100644
+--- a/src-tauri/src/shortcut/mod.rs
++++ b/src-tauri/src/shortcut/mod.rs
+@@ -23,8 +23,8 @@ use tauri_plugin_autostart::ManagerExt;
+ use crate::settings::APPLE_INTELLIGENCE_DEFAULT_MODEL_ID;
+ use crate::settings::{
+     self, get_settings, AutoSubmitKey, ClipboardHandling, KeyboardImplementation, LLMPrompt,
+-    OverlayPosition, OverlayStyle, PasteMethod, ShortcutBinding, SoundTheme, Theme, TypingTool,
+-    APPLE_INTELLIGENCE_PROVIDER_ID,
++    OverlayPosition, OverlayStyle, PasteMethod, PostProcessingFailurePolicy, ShortcutBinding,
++    SoundTheme, Theme, TypingTool, APPLE_INTELLIGENCE_PROVIDER_ID,
+ };
+ use crate::tray;
+ 
+@@ -936,6 +936,25 @@ pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Res
+     Ok(())
+ }
+ 
++#[tauri::command]
++#[specta::specta]
++pub fn change_post_processing_failure_policy_setting(
++    app: AppHandle,
++    policy: String,
++) -> Result<(), String> {
++    let policy = match policy.as_str() {
++        "insert_original" => PostProcessingFailurePolicy::InsertOriginal,
++        "block" => PostProcessingFailurePolicy::Block,
++        "copy_original" => PostProcessingFailurePolicy::CopyOriginal,
++        _ => return Err("Unsupported post-processing failure policy".to_string()),
++    };
++
++    let mut settings = settings::get_settings(&app);
++    settings.post_processing_failure_policy = policy;
++    settings::write_settings(&app, settings);
++    Ok(())
++}
++
+ #[tauri::command]
+ #[specta::specta]
+ pub fn change_experimental_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+diff --git a/src/App.tsx b/src/App.tsx
+index d3b05771cdcf89951b1f0cadd65696a03e31f603..02b902fc9f91eb0c27f2de8efa97f149535e613a 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -17,10 +17,17 @@ import { WhatsNewGate } from "./components/whats-new";
+ import { useSettings } from "./hooks/useSettings";
+ import { useSettingsStore } from "./stores/settingsStore";
+ import { commands } from "@/bindings";
++import type { PostProcessingFailurePolicy } from "@/bindings";
+ import { getLanguageDirection, initializeRTL } from "@/lib/utils/rtl";
+ 
+ type OnboardingStep = "accessibility" | "model" | "done";
+ 
++type PostProcessFailureEvent = {
++  policy: PostProcessingFailurePolicy;
++  recovery_available: boolean;
++  copy_succeeded: boolean | null;
++};
++
+ const renderSettingsContent = (section: SidebarSection) => {
+   const ActiveComponent =
+     SECTIONS_CONFIG[section]?.component || SECTIONS_CONFIG.general.component;
+@@ -138,6 +145,56 @@ function App() {
+     };
+   }, [t]);
+ 
++  // Post-processing failures are reported without activating the settings
++  // window. Under `block`, the source text remains only in backend memory until
++  // the user explicitly copies it or another blocked request replaces it.
++  useEffect(() => {
++    const unlisten = listen<PostProcessFailureEvent>(
++      "post-process-failure",
++      (event) => {
++        const { policy, recovery_available, copy_succeeded } = event.payload;
++
++        if (policy === "block") {
++          toast.error(t("errors.postProcessBlockedTitle"), {
++            description: t("errors.postProcessBlocked"),
++            duration: Infinity,
++            action: recovery_available
++              ? {
++                  label: t("errors.copyRecovery"),
++                  onClick: () => {
++                    void commands.copyPostProcessRecovery().then((result) => {
++                      if (result.status === "ok") {
++                        toast.success(t("errors.recoveryCopied"));
++                      } else {
++                        toast.error(t("errors.recoveryCopyFailed"));
++                      }
++                    });
++                  },
++                }
++              : undefined,
++          });
++          return;
++        }
++
++        if (policy === "copy_original") {
++          toast.warning(t("errors.postProcessCopyTitle"), {
++            description: copy_succeeded
++              ? t("errors.postProcessCopied")
++              : t("errors.recoveryCopyFailed"),
++          });
++          return;
++        }
++
++        toast.warning(t("errors.postProcessFallbackTitle"), {
++          description: t("errors.postProcessFallback"),
++        });
++      },
++    );
++    return () => {
++      unlisten.then((fn) => fn());
++    };
++  }, [t]);
++
+   // Listen for transcription failures and show a toast.
+   // The payload is the backend error message (also logged to handy.log).
+   useEffect(() => {
+diff --git a/src/bindings.ts b/src/bindings.ts
+index f31c730a3b3ad260e5955ca79fbddbcd5405390f..fe9038f35ec340c7bdccff9f93eacdbe8a4b099e 100644
+--- a/src/bindings.ts
++++ b/src/bindings.ts
+@@ -208,6 +208,14 @@ async changePostProcessEnabledSetting(enabled: boolean) : Promise<Result<null, s
+     else return { status: "error", error: e  as any };
+ }
+ },
++async changePostProcessingFailurePolicySetting(policy: string) : Promise<Result<null, string>> {
++    try {
++    return { status: "ok", data: await TAURI_INVOKE("change_post_processing_failure_policy_setting", { policy }) };
++} catch (e) {
++    if(e instanceof Error) throw e;
++    else return { status: "error", error: e  as any };
++}
++},
+ async changeExperimentalEnabledSetting(enabled: boolean) : Promise<Result<null, string>> {
+     try {
+     return { status: "ok", data: await TAURI_INVOKE("change_experimental_enabled_setting", { enabled }) };
+@@ -288,6 +296,14 @@ async setPostProcessSelectedPrompt(id: string) : Promise<Result<null, string>> {
+     else return { status: "error", error: e  as any };
+ }
+ },
++async copyPostProcessRecovery() : Promise<Result<null, string>> {
++    try {
++    return { status: "ok", data: await TAURI_INVOKE("copy_post_process_recovery") };
++} catch (e) {
++    if(e instanceof Error) throw e;
++    else return { status: "error", error: e  as any };
++}
++},
+ async updateCustomWords(words: string[]) : Promise<Result<null, string>> {
+     try {
+     return { status: "ok", data: await TAURI_INVOKE("update_custom_words", { words }) };
+@@ -905,7 +921,7 @@ bindings?: Partial<{ [key in string]: ShortcutBinding }>; push_to_talk?: boolean
+  * upgrading from before this key existed are blanked by the migration so they
+  * see the current release's notes — see `apply_settings_migrations`.
+  */
+-whats_new_last_seen_version?: string; selected_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; paste_delay_after_ms?: number; typing_tool?: TypingTool; external_script_path?: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
++whats_new_last_seen_version?: string; selected_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; post_processing_failure_policy?: PostProcessingFailurePolicy; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; paste_delay_after_ms?: number; typing_tool?: TypingTool; external_script_path?: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean;
+ /**
+  * Which recording overlay to show: None / Minimal / Live. Streaming mode is
+  * not gated on this — that follows model capability. Migrated from the old
+@@ -979,6 +995,7 @@ export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
+ export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
+ export type PermissionAccess = "allowed" | "denied" | "unknown"
+ export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean }
++export type PostProcessingFailurePolicy = "insert_original" | "block" | "copy_original"
+ export type RecordingRetentionPeriod = "never" | "preserve_limit" | "days_3" | "weeks_2" | "months_3"
+ export type SecretMap = Partial<{ [key in string]: string }>
+ export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+diff --git a/src/components/settings/post-processing/PostProcessingSettings.tsx b/src/components/settings/post-processing/PostProcessingSettings.tsx
+index 371a8443cf259ac37b00e99f091ea4e33ef9b6c0..dee4ad23eca1dd7ad203a0d4424de03783c4df60 100644
+--- a/src/components/settings/post-processing/PostProcessingSettings.tsx
++++ b/src/components/settings/post-processing/PostProcessingSettings.tsx
+@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
+ import { Trans, useTranslation } from "react-i18next";
+ import { RefreshCcw } from "lucide-react";
+ import { commands } from "@/bindings";
++import type { PostProcessingFailurePolicy } from "@/bindings";
+ 
+ import { Alert } from "../../ui/Alert";
+ import {
+@@ -424,6 +425,51 @@ export const PostProcessingSettingsPrompts = React.memo(
+ );
+ PostProcessingSettingsPrompts.displayName = "PostProcessingSettingsPrompts";
+ 
++const PostProcessingFailurePolicySetting: React.FC = () => {
++  const { t } = useTranslation();
++  const { getSetting, updateSetting, isUpdating } = useSettings();
++  const selected = (getSetting("post_processing_failure_policy") ||
++    "insert_original") as PostProcessingFailurePolicy;
++
++  return (
++    <SettingContainer
++      title={t("settings.postProcessing.failurePolicy.title")}
++      description={t("settings.postProcessing.failurePolicy.description")}
++      descriptionMode="inline"
++      grouped={true}
++    >
++      <Dropdown
++        options={[
++          {
++            value: "insert_original",
++            label: t(
++              "settings.postProcessing.failurePolicy.options.insertOriginal",
++            ),
++          },
++          {
++            value: "block",
++            label: t("settings.postProcessing.failurePolicy.options.block"),
++          },
++          {
++            value: "copy_original",
++            label: t(
++              "settings.postProcessing.failurePolicy.options.copyOriginal",
++            ),
++          },
++        ]}
++        selectedValue={selected}
++        onSelect={(value) =>
++          updateSetting(
++            "post_processing_failure_policy",
++            value as PostProcessingFailurePolicy,
++          )
++        }
++        disabled={isUpdating("post_processing_failure_policy")}
++      />
++    </SettingContainer>
++  );
++};
++
+ export const PostProcessingSettings: React.FC = () => {
+   const { t } = useTranslation();
+ 
+@@ -437,6 +483,12 @@ export const PostProcessingSettings: React.FC = () => {
+         />
+       </SettingsGroup>
+ 
++      <SettingsGroup
++        title={t("settings.postProcessing.failurePolicy.groupTitle")}
++      >
++        <PostProcessingFailurePolicySetting />
++      </SettingsGroup>
++
+       <SettingsGroup title={t("settings.postProcessing.api.title")}>
+         <PostProcessingSettingsApi />
+       </SettingsGroup>
+diff --git a/src/i18n/locales/ar/translation.json b/src/i18n/locales/ar/translation.json
+index 801229cfc518846145879d9b81e3844dac52d1db..b330d02b6b6b3453427d6f7583df59c4072c6eef 100644
+--- a/src/i18n/locales/ar/translation.json
++++ b/src/i18n/locales/ar/translation.json
+@@ -352,6 +352,16 @@
+       "hotkey": {
+         "title": "مفتاح الاختصار"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (متوافق مع OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "نموذج غير معروف",
+     "pasteFailedTitle": "فشل لصق النص",
+     "pasteFailed": "تعذر لصق النص في التطبيق النشط.",
+-    "transcriptionFailedTitle": "فشل التفريغ النصي"
++    "transcriptionFailedTitle": "فشل التفريغ النصي",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "لغة التطبيق",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "...جاري التفريغ",
+-    "processing": "...جاري المعالجة"
++    "processing": "...جاري المعالجة",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "الجديد في Handy v{{version}}"
+diff --git a/src/i18n/locales/bg/translation.json b/src/i18n/locales/bg/translation.json
+index 937680ce1acea6bcd9289d7276c1244dc9cea6f1..7b8dff4277fa3d4e94dc4442b630c734c155d0a5 100644
+--- a/src/i18n/locales/bg/translation.json
++++ b/src/i18n/locales/bg/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Бърз клавиш"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (съвместим с OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "неизвестен модел",
+     "pasteFailedTitle": "Неуспешно поставяне на текст",
+     "pasteFailed": "Текстът не можа да бъде поставен в активното приложение.",
+-    "transcriptionFailedTitle": "Неуспешна транскрипция"
++    "transcriptionFailedTitle": "Неуспешна транскрипция",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Език на приложението",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Транскрибиране...",
+-    "processing": "Обработка..."
++    "processing": "Обработка...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Ново в Handy v{{version}}"
+diff --git a/src/i18n/locales/cs/translation.json b/src/i18n/locales/cs/translation.json
+index ec7017c72b37ace5c33d33d4a8c28780b87bf5fa..002766d7f6afe05dab44e9951dcacd61bb87937d 100644
+--- a/src/i18n/locales/cs/translation.json
++++ b/src/i18n/locales/cs/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Klávesová zkratka"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (kompatibilní s OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "neznámý model",
+     "pasteFailedTitle": "Vložení textu se nezdařilo",
+     "pasteFailed": "Text nebylo možné vložit do aktivní aplikace.",
+-    "transcriptionFailedTitle": "Přepis selhal"
++    "transcriptionFailedTitle": "Přepis selhal",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Jazyk aplikace",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Přepisuji...",
+-    "processing": "Zpracovávám..."
++    "processing": "Zpracovávám...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Novinky v Handy v{{version}}"
+diff --git a/src/i18n/locales/de/translation.json b/src/i18n/locales/de/translation.json
+index 094737eb707d3dcf33053e888ca25784b707e725..4331c8806e3afec589877ce2d46b4b26b9fa87fc 100644
+--- a/src/i18n/locales/de/translation.json
++++ b/src/i18n/locales/de/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Tastenkürzel"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI-kompatibel)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "unbekanntes Modell",
+     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
+     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",
+-    "transcriptionFailedTitle": "Transkription fehlgeschlagen"
++    "transcriptionFailedTitle": "Transkription fehlgeschlagen",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Anwendungssprache",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transkribiere...",
+-    "processing": "Verarbeite..."
++    "processing": "Verarbeite...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Neu in Handy v{{version}}"
+diff --git a/src/i18n/locales/en/translation.json b/src/i18n/locales/en/translation.json
+index 33c7321e11476f5f94b35f4b3c1bc09cf95ba247..5da1ea85e81b7b96b7e7f7b0ffbae6739e32a894 100644
+--- a/src/i18n/locales/en/translation.json
++++ b/src/i18n/locales/en/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Hotkey"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI Compatible)",
+         "provider": {
+@@ -615,7 +625,16 @@
+     "modelLoadFailedUnknown": "unknown model",
+     "pasteFailedTitle": "Failed to Paste Text",
+     "pasteFailed": "Text could not be pasted into the active application.",
+-    "transcriptionFailedTitle": "Transcription Failed"
++    "transcriptionFailedTitle": "Transcription Failed",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Application Language",
+@@ -632,6 +651,8 @@
+   },
+   "overlay": {
+     "transcribing": "Transcribing...",
+-    "processing": "Processing..."
++    "processing": "Processing...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   }
+ }
+diff --git a/src/i18n/locales/es/translation.json b/src/i18n/locales/es/translation.json
+index 3efacbdd0f02bc2f40b34e1c9ee5fbbb6018cbeb..99dc90c2c6d6dd8e357c8f99630d032e580dc5e2 100644
+--- a/src/i18n/locales/es/translation.json
++++ b/src/i18n/locales/es/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Tecla de acceso rápido"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (compatible con OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "modelo desconocido",
+     "pasteFailedTitle": "Error al pegar el texto",
+     "pasteFailed": "No se pudo pegar el texto en la aplicación activa.",
+-    "transcriptionFailedTitle": "Error de transcripción"
++    "transcriptionFailedTitle": "Error de transcripción",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Idioma de la aplicación",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transcribiendo...",
+-    "processing": "Procesando..."
++    "processing": "Procesando...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Nuevo en Handy v{{version}}"
+diff --git a/src/i18n/locales/fr/translation.json b/src/i18n/locales/fr/translation.json
+index 9cce8c47b3b23b28625fdf6b090fcacccd1466a8..cef136a0cea7537cf5407ed216b7118773adc751 100644
+--- a/src/i18n/locales/fr/translation.json
++++ b/src/i18n/locales/fr/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Raccourci clavier"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (Compatible OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "modèle inconnu",
+     "pasteFailedTitle": "Échec du collage du texte",
+     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",
+-    "transcriptionFailedTitle": "Échec de la transcription"
++    "transcriptionFailedTitle": "Échec de la transcription",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Langue de l'application",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transcription...",
+-    "processing": "Traitement..."
++    "processing": "Traitement...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Nouveautés de Handy v{{version}}"
+diff --git a/src/i18n/locales/he/translation.json b/src/i18n/locales/he/translation.json
+index 677ee35f886d3fafade40cc46eda85d91f51e333..439e310dfb2b87c0549a097320dbefe447e45950 100644
+--- a/src/i18n/locales/he/translation.json
++++ b/src/i18n/locales/he/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "קיצור מקשים"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (תואם OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "מודל לא ידוע",
+     "pasteFailedTitle": "ההדבקה נכשלה",
+     "pasteFailed": "לא ניתן היה להדביק את הטקסט ביישום הפעיל.",
+-    "transcriptionFailedTitle": "התמלול נכשל"
++    "transcriptionFailedTitle": "התמלול נכשל",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "שפת האפליקציה",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "מתמלל...",
+-    "processing": "מעבד..."
++    "processing": "מעבד...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "חדש ב-Handy v{{version}}"
+diff --git a/src/i18n/locales/hi/translation.json b/src/i18n/locales/hi/translation.json
+index 775392b964164bfaa8fda6339d77a8555d2651b6..287bbb7feb61e659026446733894d47ad53ed061 100644
+--- a/src/i18n/locales/hi/translation.json
++++ b/src/i18n/locales/hi/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "हॉटकी"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI संगत)",
+         "provider": {
+@@ -615,7 +625,16 @@
+     "modelLoadFailedUnknown": "अज्ञात मॉडल",
+     "pasteFailedTitle": "टेक्स्ट पेस्ट नहीं हो सका",
+     "pasteFailed": "खुले हुए ऐप्लिकेशन में टेक्स्ट पेस्ट नहीं किया जा सका.",
+-    "transcriptionFailedTitle": "ट्रांसक्रिप्शन नहीं हो सका"
++    "transcriptionFailedTitle": "ट्रांसक्रिप्शन नहीं हो सका",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "ऐप्लिकेशन की भाषा",
+@@ -632,6 +651,8 @@
+   },
+   "overlay": {
+     "transcribing": "ट्रांसक्राइब हो रहा है...",
+-    "processing": "प्रोसेस हो रहा है..."
++    "processing": "प्रोसेस हो रहा है...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   }
+ }
+diff --git a/src/i18n/locales/it/translation.json b/src/i18n/locales/it/translation.json
+index 5c0b9aee7b42b4d624ac3fc160bc0bf06956788d..85fd8609619eaf7cc573382426301d962342dd62 100644
+--- a/src/i18n/locales/it/translation.json
++++ b/src/i18n/locales/it/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Tasto di scelta rapida"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (Compatibile con OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "modello sconosciuto",
+     "pasteFailedTitle": "Impossibile incollare il testo",
+     "pasteFailed": "Non è stato possibile incollare il testo nell'applicazione attiva.",
+-    "transcriptionFailedTitle": "Trascrizione non riuscita"
++    "transcriptionFailedTitle": "Trascrizione non riuscita",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Lingua Applicazione",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Trascrizione...",
+-    "processing": "Elaborazione..."
++    "processing": "Elaborazione...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Novità in Handy v{{version}}"
+diff --git a/src/i18n/locales/ja/translation.json b/src/i18n/locales/ja/translation.json
+index cac4c1d3eed18209dfc3905de7a70f845b848ac0..06841725c023a1c2a8b6ebb52a2f96ad5d690975 100644
+--- a/src/i18n/locales/ja/translation.json
++++ b/src/i18n/locales/ja/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "ショートカット"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI 互換)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "不明なモデル",
+     "pasteFailedTitle": "テキストの貼り付けに失敗しました",
+     "pasteFailed": "アクティブなアプリにテキストを貼り付けられませんでした。",
+-    "transcriptionFailedTitle": "文字起こしに失敗しました"
++    "transcriptionFailedTitle": "文字起こしに失敗しました",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "アプリの言語",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "文字起こし中…",
+-    "processing": "処理中…"
++    "processing": "処理中…",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Handy v{{version}} の新機能"
+diff --git a/src/i18n/locales/ko/translation.json b/src/i18n/locales/ko/translation.json
+index a843dc53a72f48e552013ee19de906d44e4441ba..4b98f74207595730533b1807b27562637533661c 100644
+--- a/src/i18n/locales/ko/translation.json
++++ b/src/i18n/locales/ko/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "단축키"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI 호환)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "알 수 없는 모델",
+     "pasteFailedTitle": "텍스트 붙여넣기 실패",
+     "pasteFailed": "활성 애플리케이션에 텍스트를 붙여넣을 수 없습니다.",
+-    "transcriptionFailedTitle": "음성 인식 실패"
++    "transcriptionFailedTitle": "음성 인식 실패",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "애플리케이션 언어",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "텍스트로 변환 중...",
+-    "processing": "처리 중..."
++    "processing": "처리 중...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Handy v{{version}}의 새 소식"
+diff --git a/src/i18n/locales/ne/translation.json b/src/i18n/locales/ne/translation.json
+index 7ec013ebe41c8f14b8ce4be5e67f854d86850567..3c143b7220ad54e87bca8ab176cffd66b11cfd71 100644
+--- a/src/i18n/locales/ne/translation.json
++++ b/src/i18n/locales/ne/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "हटकी"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI अनुकूल)",
+         "provider": {
+@@ -615,7 +625,16 @@
+     "modelLoadFailedUnknown": "अज्ञात मोडेल",
+     "pasteFailedTitle": "टेक्स्ट पेस्ट गर्न सकिएन",
+     "pasteFailed": "सक्रिय एपमा टेक्स्ट पेस्ट गर्न सकिएन।",
+-    "transcriptionFailedTitle": "ट्रान्सक्रिप्सन गर्न सकिएन"
++    "transcriptionFailedTitle": "ट्रान्सक्रिप्सन गर्न सकिएन",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "एपको भाषा",
+@@ -632,6 +651,8 @@
+   },
+   "overlay": {
+     "transcribing": "ट्रान्सक्राइब गरिँदैछ...",
+-    "processing": "प्रशोधन गरिँदैछ..."
++    "processing": "प्रशोधन गरिँदैछ...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   }
+ }
+diff --git a/src/i18n/locales/nl/translation.json b/src/i18n/locales/nl/translation.json
+index 9d9c4946c774eb08ba3e0c5c1b227f454b9b6db8..7ff5138be51ef87791577316a0d77cb7a3931ed2 100644
+--- a/src/i18n/locales/nl/translation.json
++++ b/src/i18n/locales/nl/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Sneltoets"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI-compatibel)",
+         "provider": {
+@@ -615,7 +625,16 @@
+     "modelLoadFailedUnknown": "onbekend model",
+     "pasteFailedTitle": "Tekst plakken mislukt",
+     "pasteFailed": "Tekst kon niet worden geplakt in de actieve applicatie.",
+-    "transcriptionFailedTitle": "Transcriptie mislukt"
++    "transcriptionFailedTitle": "Transcriptie mislukt",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Interfacetaal",
+@@ -632,6 +651,8 @@
+   },
+   "overlay": {
+     "transcribing": "Transcriberen...",
+-    "processing": "Verwerken..."
++    "processing": "Verwerken...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   }
+ }
+diff --git a/src/i18n/locales/pl/translation.json b/src/i18n/locales/pl/translation.json
+index ff2570f9fc30ee386e2d37b68b2d79465eae8f5d..a7f485bab66142d6d0f65e914958647cb09e48ce 100644
+--- a/src/i18n/locales/pl/translation.json
++++ b/src/i18n/locales/pl/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Skrót klawiszowy"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (zgodne z OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "nieznany model",
+     "pasteFailedTitle": "Nie udało się wkleić tekstu",
+     "pasteFailed": "Nie można było wkleić tekstu do aktywnej aplikacji.",
+-    "transcriptionFailedTitle": "Transkrypcja nie powiodła się"
++    "transcriptionFailedTitle": "Transkrypcja nie powiodła się",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Język aplikacji",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transkrypcja...",
+-    "processing": "Przetwarzanie..."
++    "processing": "Przetwarzanie...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Nowości w Handy v{{version}}"
+diff --git a/src/i18n/locales/pt/translation.json b/src/i18n/locales/pt/translation.json
+index 1bf553adf0bd0a35a10ac7ebdf8493fef09db87b..db9d6b6cc4a697b00c6d8d65485ed40c07ab7189 100644
+--- a/src/i18n/locales/pt/translation.json
++++ b/src/i18n/locales/pt/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Tecla de atalho"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (Compatível com OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "modelo desconhecido",
+     "pasteFailedTitle": "Falha ao colar o texto",
+     "pasteFailed": "Não foi possível colar o texto no aplicativo ativo.",
+-    "transcriptionFailedTitle": "Falha na transcrição"
++    "transcriptionFailedTitle": "Falha na transcrição",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Idioma da Aplicação",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transcrevendo...",
+-    "processing": "Processando..."
++    "processing": "Processando...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Novidades no Handy v{{version}}"
+diff --git a/src/i18n/locales/ru/translation.json b/src/i18n/locales/ru/translation.json
+index 53db4a3d458b64e71b3c9eeb90f5f2b383ccb4dc..bf9990cd64c36b749ae509072aaba1d7888c693a 100644
+--- a/src/i18n/locales/ru/translation.json
++++ b/src/i18n/locales/ru/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Горячая клавиша"
+       },
++      "failurePolicy": {
++        "groupTitle": "Обработка ошибок",
++        "title": "При ошибке постобработки",
++        "description": "Выберите: вставить исходный текст, заблокировать вставку или только скопировать исходный текст.",
++        "options": {
++          "insertOriginal": "Вставить исходный текст",
++          "block": "Заблокировать вставку",
++          "copyOriginal": "Скопировать без вставки"
++        }
++      },
+       "api": {
+         "title": "API (совместимый с OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "неизвестная модель",
+     "pasteFailedTitle": "Не удалось вставить текст",
+     "pasteFailed": "Не удалось вставить текст в активное приложение.",
+-    "transcriptionFailedTitle": "Ошибка транскрипции"
++    "transcriptionFailedTitle": "Ошибка транскрипции",
++    "postProcessBlockedTitle": "Ошибка постобработки",
++    "postProcessBlocked": "Текст не вставлен. Исходный текст доступен только для явного аварийного копирования.",
++    "postProcessCopyTitle": "Ошибка постобработки",
++    "postProcessCopied": "Текст не вставлен. Исходный текст скопирован в буфер обмена.",
++    "postProcessFallbackTitle": "Резервное поведение постобработки",
++    "postProcessFallback": "Постобработка не удалась, поэтому исходный текст вставлен согласно выбранной политике.",
++    "copyRecovery": "Скопировать исходный текст",
++    "recoveryCopied": "Исходный текст скопирован",
++    "recoveryCopyFailed": "Не удалось скопировать исходный текст."
+   },
+   "appLanguage": {
+     "title": "Язык приложения",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Расшифровка...",
+-    "processing": "Обработка..."
++    "processing": "Обработка...",
++    "postProcessFailed": "Ошибка постобработки — текст не вставлен",
++    "postProcessFallback": "Ошибка постобработки — вставлен исходный текст"
+   },
+   "whatsNew": {
+     "title": "Новое в Handy v{{version}}"
+diff --git a/src/i18n/locales/sv/translation.json b/src/i18n/locales/sv/translation.json
+index dc7294c8b40da4e77e67368accb1a9edbbaab81e..f120fc0da3e97efc0f720bf5e78a040ca972cb2d 100644
+--- a/src/i18n/locales/sv/translation.json
++++ b/src/i18n/locales/sv/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Snabbkommando"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI-kompatibelt)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "noInputDevice": "Ingen ljudenhet hittades. Anslut en mikrofon eller ett headset och försök igen.",
+     "pasteFailedTitle": "Det gick inte att klistra in texten",
+     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
+-    "transcriptionFailedTitle": "Transkriptionen misslyckades"
++    "transcriptionFailedTitle": "Transkriptionen misslyckades",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Applikationsspråk",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transkriberar...",
+-    "processing": "Bearbetar..."
++    "processing": "Bearbetar...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Nytt i Handy v{{version}}"
+diff --git a/src/i18n/locales/tr/translation.json b/src/i18n/locales/tr/translation.json
+index 7bf0526601e6f4daf6100e0a50852811d17283d8..5d7ece32400a55a2375943db1479c75cc822d5c2 100644
+--- a/src/i18n/locales/tr/translation.json
++++ b/src/i18n/locales/tr/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Kısayol Tuşu"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (OpenAI Uyumlu)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "bilinmeyen model",
+     "pasteFailedTitle": "Metin yapıştırılamadı",
+     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",
+-    "transcriptionFailedTitle": "Transkripsiyon başarısız oldu"
++    "transcriptionFailedTitle": "Transkripsiyon başarısız oldu",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Uygulama Dili",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Transkribe ediliyor...",
+-    "processing": "İşleniyor..."
++    "processing": "İşleniyor...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Handy v{{version}} yenilikleri"
+diff --git a/src/i18n/locales/uk/translation.json b/src/i18n/locales/uk/translation.json
+index 90e302fa2fdf1ac78a77702bab3d1383dedd1bad..0a66c3b816e15785d4f739a6a525683b8b844525 100644
+--- a/src/i18n/locales/uk/translation.json
++++ b/src/i18n/locales/uk/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Гаряча клавіша"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (сумісний з OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "невідома модель",
+     "pasteFailedTitle": "Не вдалося вставити текст",
+     "pasteFailed": "Не вдалося вставити текст до активної програми.",
+-    "transcriptionFailedTitle": "Помилка транскрипції"
++    "transcriptionFailedTitle": "Помилка транскрипції",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Мова інтерфейсу",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Обробка...",
+-    "processing": "Постобробка..."
++    "processing": "Постобробка...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Нове в Handy v{{version}}"
+diff --git a/src/i18n/locales/vi/translation.json b/src/i18n/locales/vi/translation.json
+index 2a636c67e1f5890497b1c35a75b20d04804955e9..3dd47abbadf81c641c2f0d38d2b1a5284b381c1d 100644
+--- a/src/i18n/locales/vi/translation.json
++++ b/src/i18n/locales/vi/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "Phím tắt"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API (Tương thích OpenAI)",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "mô hình không xác định",
+     "pasteFailedTitle": "Không thể dán văn bản",
+     "pasteFailed": "Không thể dán văn bản vào ứng dụng đang hoạt động.",
+-    "transcriptionFailedTitle": "Phiên âm thất bại"
++    "transcriptionFailedTitle": "Phiên âm thất bại",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "Ngôn ngữ ứng dụng",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "Đang chuyển đổi...",
+-    "processing": "Đang xử lý..."
++    "processing": "Đang xử lý...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Điểm mới trong Handy v{{version}}"
+diff --git a/src/i18n/locales/zh-TW/translation.json b/src/i18n/locales/zh-TW/translation.json
+index 4ab651b97a25a92cbd8521376d6a822582c7882b..a56d9ca21d61bacdcff3458d7be339918df42f49 100644
+--- a/src/i18n/locales/zh-TW/translation.json
++++ b/src/i18n/locales/zh-TW/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "快捷鍵"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API（相容 OpenAI）",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "未知模型",
+     "pasteFailedTitle": "貼上文字失敗",
+     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",
+-    "transcriptionFailedTitle": "轉錄失敗"
++    "transcriptionFailedTitle": "轉錄失敗",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "應用程式語言",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "正在轉錄...",
+-    "processing": "處理中..."
++    "processing": "處理中...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Handy v{{version}} 新功能"
+diff --git a/src/i18n/locales/zh/translation.json b/src/i18n/locales/zh/translation.json
+index eff414234d54ef4312c5329613d91826d43a48f3..34df38c41f041acdb99a21f12fa70215756d557e 100644
+--- a/src/i18n/locales/zh/translation.json
++++ b/src/i18n/locales/zh/translation.json
+@@ -373,6 +373,16 @@
+       "hotkey": {
+         "title": "快捷键"
+       },
++      "failurePolicy": {
++        "groupTitle": "Failure handling",
++        "title": "When post-processing fails",
++        "description": "Choose whether Handy inserts the original, blocks insertion, or copies the original to the clipboard.",
++        "options": {
++          "insertOriginal": "Insert original",
++          "block": "Block insertion",
++          "copyOriginal": "Copy original without inserting"
++        }
++      },
+       "api": {
+         "title": "API（兼容 OpenAI）",
+         "provider": {
+@@ -612,7 +622,16 @@
+     "modelLoadFailedUnknown": "未知模型",
+     "pasteFailedTitle": "粘贴文本失败",
+     "pasteFailed": "无法将文本粘贴到当前活动的应用程序中。",
+-    "transcriptionFailedTitle": "转录失败"
++    "transcriptionFailedTitle": "转录失败",
++    "postProcessBlockedTitle": "Post-processing failed",
++    "postProcessBlocked": "No text was inserted. The original is available only for an explicit recovery copy.",
++    "postProcessCopyTitle": "Post-processing failed",
++    "postProcessCopied": "No text was inserted. The original was copied to the clipboard.",
++    "postProcessFallbackTitle": "Post-processing fallback",
++    "postProcessFallback": "Post-processing failed, so the original text was inserted according to your policy.",
++    "copyRecovery": "Copy original",
++    "recoveryCopied": "Original text copied",
++    "recoveryCopyFailed": "The original text could not be copied."
+   },
+   "appLanguage": {
+     "title": "应用语言",
+@@ -629,7 +648,9 @@
+   },
+   "overlay": {
+     "transcribing": "正在转录...",
+-    "processing": "处理中..."
++    "processing": "处理中...",
++    "postProcessFailed": "Post-processing failed — nothing inserted",
++    "postProcessFallback": "Post-processing failed — original inserted"
+   },
+   "whatsNew": {
+     "title": "Handy v{{version}} 新功能"
+diff --git a/src/overlay/RecordingOverlay.css b/src/overlay/RecordingOverlay.css
+index 5afbf6e1e63faf316cd7c7e102e79d888e23d572..77caf99ba94e6efe5c4842635ea614961f9cf493 100644
+--- a/src/overlay/RecordingOverlay.css
++++ b/src/overlay/RecordingOverlay.css
+@@ -352,6 +352,44 @@
+   animation: sspin 0.7s linear infinite;
+   flex: none;
+ }
++.sfailure-mark {
++  width: 15px;
++  height: 15px;
++  border-radius: 50%;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex: none;
++  color: #fff;
++  background: #c2413a;
++  font-size: 11px;
++  font-weight: 700;
++  line-height: 1;
++}
++.srecover {
++  width: 24px;
++  height: 24px;
++  border: 0;
++  border-radius: 7px;
++  color: #fff;
++  background: #2563eb;
++  font-size: 15px;
++  line-height: 1;
++  cursor: pointer;
++}
++.srecover:hover,
++.srecover:focus-visible {
++  background: #1d4ed8;
++  outline: 2px solid #93c5fd;
++  outline-offset: 1px;
++}
++.srecover svg {
++  width: 15px;
++  height: 15px;
++  fill: none;
++  stroke: currentColor;
++  stroke-width: 1.5;
++}
+ @keyframes sspin {
+   to {
+     transform: rotate(1turn);
+diff --git a/src/overlay/RecordingOverlay.tsx b/src/overlay/RecordingOverlay.tsx
+index 1fcfc0ff0d8c66789187867f5dec612b993913a1..aa1686b6967da71dd24073ad0b106d985f4ab7ff 100644
+--- a/src/overlay/RecordingOverlay.tsx
++++ b/src/overlay/RecordingOverlay.tsx
+@@ -1,6 +1,7 @@
+ import { listen } from "@tauri-apps/api/event";
+ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { useTranslation } from "react-i18next";
++import { toast, Toaster } from "sonner";
+ import "./RecordingOverlay.css";
+ import { commands, events } from "@/bindings";
+ import type {
+@@ -12,7 +13,13 @@ import type {
+ import i18n, { syncLanguageFromSettings } from "@/i18n";
+ import { getLanguageDirection } from "@/lib/utils/rtl";
+ 
+-type OverlayState = "recording" | "streaming" | "transcribing" | "processing";
++type OverlayState =
++  | "recording"
++  | "streaming"
++  | "transcribing"
++  | "processing"
++  | "post_process_failure"
++  | "post_process_fallback";
+ 
+ // Number of reactive bars in the waveform (the simple, smoothed style shared by
+ // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
+@@ -207,6 +214,45 @@ const RecordingOverlay: React.FC = () => {
+     </div>
+   );
+ 
++  const failureRow = (
++    <div className="sbase">
++      <div className="sbase-l">
++        <span className="sfailure-mark" aria-hidden="true">
++          !
++        </span>
++      </div>
++      <span className="swork-label">
++        {state === "post_process_fallback"
++          ? t("overlay.postProcessFallback")
++          : t("overlay.postProcessFailed")}
++      </span>
++      <div className="sbase-r">
++        {state === "post_process_failure" && (
++          <button
++            className="srecover"
++            type="button"
++            aria-label={t("errors.copyRecovery")}
++            title={t("errors.copyRecovery")}
++            onClick={() => {
++              void commands.copyPostProcessRecovery().then((result) => {
++                if (result.status === "ok") {
++                  toast.success(t("errors.recoveryCopied"));
++                } else {
++                  toast.error(t("errors.recoveryCopyFailed"));
++                }
++              });
++            }}
++          >
++            <svg viewBox="0 0 16 16" aria-hidden="true">
++              <rect x="5" y="3" width="8" height="9" rx="1" />
++              <path d="M3 6v6a1 1 0 0 0 1 1h6" />
++            </svg>
++          </button>
++        )}
++      </div>
++    </div>
++  );
++
+   // ---- Live overlay: a pill that sculpts open into a panel ----
+   if (state === "streaming") {
+     const hasText =
+@@ -263,22 +309,31 @@ const RecordingOverlay: React.FC = () => {
+   // spinner + label (transcribing / processing). Never both. The pill animates its
+   // width between them; the cancel button is in both rows so it stays put.
+   const working = state === "transcribing" || state === "processing";
++  const failed =
++    state === "post_process_failure" || state === "post_process_fallback";
+   const workLabel =
+     state === "processing"
+       ? t("overlay.processing")
+       : t("overlay.transcribing");
+ 
+   return (
+-    <div
+-      dir={direction}
+-      className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
+-    >
++    <>
+       <div
+-        className={`scard compact ${working && isVisible ? "cworking" : ""}`}
++        dir={direction}
++        className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
+       >
+-        {working ? workingRow(workLabel, true) : listeningRow(false, true)}
++        <div
++          className={`scard compact ${(working || failed) && isVisible ? "cworking" : ""}`}
++        >
++          {failed
++            ? failureRow
++            : working
++              ? workingRow(workLabel, true)
++              : listeningRow(false, true)}
++        </div>
+       </div>
+-    </div>
++      <Toaster position="top-center" />
++    </>
+   );
+ };
+ 
+diff --git a/src/stores/settingsStore.ts b/src/stores/settingsStore.ts
+index b4e042829de08892db715691eb35fa319469787a..7e53cadc7291ad1db48a693ae9bec71ffd22bf35 100644
+--- a/src/stores/settingsStore.ts
++++ b/src/stores/settingsStore.ts
+@@ -137,6 +137,8 @@ const settingUpdaters: {
+   history_limit: (value) => commands.updateHistoryLimit(value as number),
+   post_process_enabled: (value) =>
+     commands.changePostProcessEnabledSetting(value as boolean),
++  post_processing_failure_policy: (value) =>
++    commands.changePostProcessingFailurePolicySetting(value as string),
+   post_process_selected_prompt_id: (value) =>
+     commands.setPostProcessSelectedPrompt(value as string),
+   mute_while_recording: (value) =>

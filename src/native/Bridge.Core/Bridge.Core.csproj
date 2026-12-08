@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.5.0-rc.2</Version>
+    <FileVersion>0.5.0.2</FileVersion>
+    <AssemblyVersion>0.5.0.2</AssemblyVersion>
+  </PropertyGroup>
+</Project>

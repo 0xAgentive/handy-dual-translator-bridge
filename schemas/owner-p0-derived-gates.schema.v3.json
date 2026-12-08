@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:owner-p0-derived-gates:3.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "candidate_version", "candidate_freeze_sha256", "evidence_index_sha256",
+    "evidence_set_sha256", "evaluator", "p0_total", "p0_pass", "p0_fail", "p0_not_evaluated", "gates"
+  ],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" },
+    "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "evidence_index_sha256": { "$ref": "#/$defs/sha256" },
+    "evidence_set_sha256": { "$ref": "#/$defs/sha256" },
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "sha256"],
+      "properties": {
+        "id": { "const": "handy.owner-p0-gate-evaluator" },
+        "version": { "const": "3.0" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "p0_total": { "const": 40 },
+    "p0_pass": { "type": "integer", "minimum": 0, "maximum": 40 },
+    "p0_fail": { "type": "integer", "minimum": 0, "maximum": 40 },
+    "p0_not_evaluated": { "type": "integer", "minimum": 0, "maximum": 40 },
+    "gates": {
+      "type": "array",
+      "minItems": 40,
+      "maxItems": 40,
+      "items": { "$ref": "#/$defs/gate" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "status", "semantic_check_id", "semantic_check_version", "candidate_freeze_sha256",
+        "evidence", "case_ids", "run_ids", "reason"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^P0-(?:0[1-9]|[1-3][0-9]|40)$" },
+        "status": { "enum": ["pass", "fail", "not_evaluated"] },
+        "semantic_check_id": { "type": "string", "pattern": "^check\\.p0-(?:0[1-9]|[1-3][0-9]|40)$" },
+        "semantic_check_version": { "const": "3.0" },
+        "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/binding" }
+        },
+        "case_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "run_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string", "format": "uuid" } },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "locator", "recomputed_sha256", "schema_id", "schema_sha256"],
+      "properties": {
+        "role": { "type": "string", "minLength": 1 },
+        "locator": { "type": "string", "minLength": 1 },
+        "recomputed_sha256": { "$ref": "#/$defs/sha256" },
+        "schema_id": { "type": "string", "minLength": 1 },
+        "schema_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  }
+}

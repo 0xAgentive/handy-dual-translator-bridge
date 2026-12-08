@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/live-evidence.schema.json",
+  "title": "Handy Dual Translator live evidence record",
+  "$ref": "run-record.schema.json"
+}

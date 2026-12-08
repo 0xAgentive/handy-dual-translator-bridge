@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/acceptance-authority-ledger.schema.v2.json",
+  "title": "Owner acceptance report hash-chain entry v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ledger_id", "session_id", "acceptance_report_sha256", "previous_entry_sha256", "recorded_at_utc"],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "ledger_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "acceptance_report_sha256": { "$ref": "#/$defs/sha256" },
+    "previous_entry_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "recorded_at_utc": { "type": "string", "format": "date-time" }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" } }
+}

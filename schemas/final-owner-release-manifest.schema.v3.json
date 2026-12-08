@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:final-owner-release-manifest:3.0",
+  "title": "Final owner-local release decision v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "candidate", "evidence_index_sha256", "gate_report_sha256",
+    "final_evidence_zip_sha256", "p0", "owner_local_status", "distribution_status",
+    "signing_status", "patched_handy_trust_acceptance", "rollback", "owner_approval"
+  ],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version", "git_commit", "git_tree", "tag", "candidate_freeze_sha256",
+        "source_sha256", "portable_sha256", "setup_sha256", "extension_sha256",
+        "bridge_sha256", "handy_sha256", "acceptance_probe_sha256",
+        "gate_evaluator_sha256", "config_sha256"
+      ],
+      "properties": {
+        "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" },
+        "git_commit": { "$ref": "#/$defs/git_object" },
+        "git_tree": { "$ref": "#/$defs/git_object" },
+        "tag": { "type": "string", "pattern": "^v0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" },
+        "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "portable_sha256": { "$ref": "#/$defs/sha256" },
+        "setup_sha256": { "$ref": "#/$defs/sha256" },
+        "extension_sha256": { "$ref": "#/$defs/sha256" },
+        "bridge_sha256": { "$ref": "#/$defs/sha256" },
+        "handy_sha256": { "$ref": "#/$defs/sha256" },
+        "acceptance_probe_sha256": { "$ref": "#/$defs/sha256" },
+        "gate_evaluator_sha256": { "$ref": "#/$defs/sha256" },
+        "config_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "evidence_index_sha256": { "$ref": "#/$defs/sha256" },
+    "gate_report_sha256": { "$ref": "#/$defs/sha256" },
+    "final_evidence_zip_sha256": { "$ref": "#/$defs/sha256" },
+    "p0": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "pass", "fail", "not_evaluated"],
+      "properties": {
+        "total": { "const": 40 },
+        "pass": { "type": "integer", "minimum": 0, "maximum": 40 },
+        "fail": { "type": "integer", "minimum": 0, "maximum": 40 },
+        "not_evaluated": { "type": "integer", "minimum": 0, "maximum": 40 }
+      }
+    },
+    "owner_local_status": { "enum": ["DELIVERED_OWNER_RC", "REJECTED_CANDIDATE"] },
+    "distribution_status": { "enum": ["blocked_unsigned", "not_evaluated", "eligible"] },
+    "signing_status": { "enum": ["unsigned", "signed", "not_evaluated"] },
+    "patched_handy_trust_acceptance": { "const": true },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_sha256", "original_restored", "ordinary_smoke_passed",
+        "final_candidate_restored", "final_smoke_passed"
+      ],
+      "properties": {
+        "report_sha256": { "$ref": "#/$defs/sha256" },
+        "original_restored": { "type": "boolean" },
+        "ordinary_smoke_passed": { "type": "boolean" },
+        "final_candidate_restored": { "type": "boolean" },
+        "final_smoke_passed": { "type": "boolean" }
+      }
+    },
+    "owner_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operator_id", "approved_at_utc", "unsigned_setup_accepted",
+        "patched_handy_accepted", "exact_hashes_approved", "approval_record_sha256"
+      ],
+      "properties": {
+        "operator_id": { "const": "owner-local-operator" },
+        "approved_at_utc": { "type": "string", "format": "date-time" },
+        "unsigned_setup_accepted": { "const": true },
+        "patched_handy_accepted": { "const": true },
+        "exact_hashes_approved": { "const": true },
+        "approval_record_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "git_object": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }
+  }
+}

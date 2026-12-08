@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:deterministic-content:3.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "candidate_version", "candidate_freeze_sha256", "cases"],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "$ref": "#/$defs/version" }, "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "cases": {
+      "type": "array", "minItems": 3, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["case_id", "fixture_sha256", "fixture_wav_verified", "exact_fingerprint_match", "insertion_match"],
+        "properties": {
+          "case_id": { "enum": ["format.multiline", "format.boundary-whitespace", "format.zwj-zwnj"] },
+          "fixture_sha256": { "$ref": "#/$defs/sha256" }, "fixture_wav_verified": { "type": "boolean" },
+          "exact_fingerprint_match": { "type": "boolean" }, "insertion_match": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }, "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" } }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/acceptance-session.schema.json",
+  "title": "Owner Acceptance session metadata v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session_id", "started_at_utc", "expires_at_utc", "operator_id", "state"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "started_at_utc": { "type": "string", "format": "date-time" },
+    "expires_at_utc": { "type": "string", "format": "date-time" },
+    "operator_id": { "const": "owner-local-operator" },
+    "state": {
+      "enum": [
+        "preflight",
+        "backup_verified",
+        "candidate_verified",
+        "provider_verified",
+        "ordinary_binding_reconciled",
+        "hotkey_test_running",
+        "microphone_test_running",
+        "insertion_test_running",
+        "fail_closed_test_running",
+        "rollback_pending",
+        "rollback_running",
+        "final_restore_running",
+        "completed",
+        "failed"
+      ]
+    }
+  }
+}

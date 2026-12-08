@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net8.0-windows7.0": {
+      "bridge.acceptance": {
+        "type": "Project",
+        "dependencies": {
+          "Bridge.Core": "[0.5.0-rc.1, )"
+        }
+      },
+      "bridge.core": {
+        "type": "Project"
+      }
+    },
+    "net8.0-windows7.0/win-x64": {}
+  }
+}

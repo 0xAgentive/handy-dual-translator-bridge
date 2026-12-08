@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>HandyLocalChromeTranslatorBridge</AssemblyName>
+    <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
+    <Version>0.5.0-rc.2</Version>
+    <FileVersion>0.5.0.2</FileVersion>
+    <AssemblyVersion>0.5.0.2</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Bridge.Acceptance\Bridge.Acceptance.csproj" />
+    <ProjectReference Include="..\Bridge.Core\Bridge.Core.csproj" />
+    <ProjectReference Include="..\Bridge.Host\Bridge.Host.csproj" />
+    <ProjectReference Include="..\Bridge.WebAutomation\Bridge.WebAutomation.csproj" />
+  </ItemGroup>
+</Project>

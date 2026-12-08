@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/run-record.schema.json",
+  "title": "Handy Dual Translator terminal run record v1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "case_id",
+    "repetition",
+    "started_at",
+    "completed_at",
+    "environment",
+    "candidate",
+    "route",
+    "request",
+    "browser",
+    "handy",
+    "evidence",
+    "metrics",
+    "outcome",
+    "privacy"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.1" },
+    "run_id": { "$ref": "#/$defs/uuid" },
+    "case_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,95}$" },
+    "repetition": { "type": "integer", "minimum": 1 },
+    "started_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment_id", "windows_version", "architecture", "user_scope", "execution_scope"],
+      "properties": {
+        "environment_id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "windows_version": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "architecture": { "const": "x64" },
+        "user_scope": { "enum": ["current_user", "clean_test_user"] },
+        "execution_scope": { "enum": ["isolated_workspace", "authorized_live_system"] }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "identity",
+        "git_commit",
+        "git_tree",
+        "source_sha256",
+        "package_name",
+        "package_sha256",
+        "portable_sha256",
+        "setup_sha256",
+        "extension_sha256",
+        "bridge_sha256",
+        "handy_sha256",
+        "config_schema_sha256",
+        "protocol_schema_sha256",
+        "run_schema_sha256"
+      ],
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "identity": { "enum": ["development_evidence", "release_candidate"] },
+        "git_commit": { "$ref": "#/$defs/gitObject" },
+        "git_tree": { "$ref": "#/$defs/gitObject" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "package_name": { "type": "string", "pattern": "^[^/\\\\]{1,240}$" },
+        "package_sha256": { "$ref": "#/$defs/sha256" },
+        "portable_sha256": { "$ref": "#/$defs/sha256" },
+        "setup_sha256": { "$ref": "#/$defs/sha256" },
+        "extension_sha256": { "$ref": "#/$defs/sha256" },
+        "bridge_sha256": { "$ref": "#/$defs/sha256" },
+        "handy_sha256": { "$ref": "#/$defs/sha256" },
+        "config_schema_sha256": { "$ref": "#/$defs/sha256" },
+        "protocol_schema_sha256": { "$ref": "#/$defs/sha256" },
+        "run_schema_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "model_id",
+        "route_id",
+        "input_strategy",
+        "consumer_origin",
+        "fallback_enabled",
+        "queue_position"
+      ],
+      "properties": {
+        "provider_id": { "enum": ["google_translate_web", "chromium_local"] },
+        "model_id": {
+          "enum": [
+            "google-translate-web-ru-en",
+            "chromium-local-translator-ru-en",
+            "translated-dictation-selected-ru-en"
+          ]
+        },
+        "route_id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "input_strategy": { "type": ["string", "null"], "maxLength": 64 },
+        "consumer_origin": { "type": ["string", "null"], "maxLength": 256 },
+        "fallback_enabled": { "const": false },
+        "queue_position": { "type": "integer", "minimum": 0, "maximum": 5 }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "generation_id",
+        "original_source_chars",
+        "submitted_source_chars",
+        "original_source_hash",
+        "submitted_source_hash",
+        "protected_span_count",
+        "marker_required",
+        "deadline_ms",
+        "cancelled"
+      ],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" },
+        "generation_id": { "$ref": "#/$defs/uuid" },
+        "original_source_chars": { "type": "integer", "minimum": 1, "maximum": 12000 },
+        "submitted_source_chars": { "type": ["integer", "null"], "minimum": 1, "maximum": 12000 },
+        "original_source_hash": { "$ref": "#/$defs/sha256" },
+        "submitted_source_hash": { "$ref": "#/$defs/nullableSha256" },
+        "protected_span_count": { "type": "integer", "minimum": 0, "maximum": 1024 },
+        "marker_required": { "type": "boolean" },
+        "deadline_ms": { "type": "integer", "minimum": 1, "maximum": 60000 },
+        "cancelled": { "type": "boolean" }
+      }
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "playwright_version",
+        "edge_version",
+        "edge_channel",
+        "headless",
+        "context_policy",
+        "main_profile_used",
+        "window_activated",
+        "visible_window_count_before",
+        "visible_window_count_after",
+        "visible_window_created",
+        "manual_gate",
+        "context_cleanup"
+      ],
+      "properties": {
+        "playwright_version": {
+          "type": ["string", "null"],
+          "maxLength": 256,
+          "pattern": "^Microsoft\\.Playwright/[^;]+;pinned/1\\.61\\.0;lock/[a-f0-9]{64};driver/[^;]+$"
+        },
+        "edge_version": { "type": ["string", "null"], "maxLength": 64 },
+        "edge_channel": { "type": ["string", "null"], "maxLength": 32 },
+        "headless": { "type": ["boolean", "null"] },
+        "context_policy": { "type": ["string", "null"], "maxLength": 64 },
+        "main_profile_used": { "const": false },
+        "window_activated": { "type": "boolean" },
+        "visible_window_count_before": { "type": "integer", "minimum": 0 },
+        "visible_window_count_after": { "type": "integer", "minimum": 0 },
+        "visible_window_created": { "type": "boolean" },
+        "manual_gate": { "type": ["string", "null"], "maxLength": 128 },
+        "context_cleanup": { "$ref": "#/$defs/evaluationStatus" }
+      }
+    },
+    "handy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluation_status",
+        "version",
+        "binary_sha256",
+        "hotkey",
+        "ordinary_mode_status",
+        "target_application",
+        "insertion_status",
+        "insertion_count",
+        "focus_status",
+        "inserted_hash"
+      ],
+      "properties": {
+        "evaluation_status": { "$ref": "#/$defs/evaluationStatus" },
+        "version": { "type": ["string", "null"], "maxLength": 64 },
+        "binary_sha256": { "$ref": "#/$defs/nullableSha256" },
+        "hotkey": { "type": ["string", "null"], "maxLength": 64 },
+        "ordinary_mode_status": { "$ref": "#/$defs/evaluationStatus" },
+        "target_application": { "type": ["string", "null"], "maxLength": 128 },
+        "insertion_status": { "$ref": "#/$defs/evaluationStatus" },
+        "insertion_count": { "type": ["integer", "null"], "minimum": 0, "maximum": 1 },
+        "focus_status": { "$ref": "#/$defs/evaluationStatus" },
+        "inserted_hash": { "$ref": "#/$defs/nullableSha256" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_readback_hash",
+        "production_result_hash",
+        "witness_result_hash",
+        "bridge_response_hash",
+        "marker_present",
+        "locator_strategy_id",
+        "witness_strategy_id",
+        "protected_spans_restored",
+        "normalization_id",
+        "target_mutation_observed",
+        "screenshot_sha256",
+        "locator"
+      ],
+      "properties": {
+        "source_readback_hash": { "$ref": "#/$defs/nullableSha256" },
+        "production_result_hash": { "$ref": "#/$defs/nullableSha256" },
+        "witness_result_hash": { "$ref": "#/$defs/nullableSha256" },
+        "bridge_response_hash": { "$ref": "#/$defs/nullableSha256" },
+        "marker_present": { "type": ["boolean", "null"] },
+        "locator_strategy_id": { "type": ["string", "null"], "maxLength": 512 },
+        "witness_strategy_id": { "type": ["string", "null"], "maxLength": 512 },
+        "protected_spans_restored": { "$ref": "#/$defs/evaluationStatus" },
+        "normalization_id": { "const": "google-text-normalization-v1" },
+        "target_mutation_observed": { "type": ["boolean", "null"] },
+        "screenshot_sha256": { "$ref": "#/$defs/nullableSha256" },
+        "locator": { "type": "string", "pattern": "^[^\\r\\n]{1,512}$" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queue_ms", "browser_start_ms", "page_ms", "translation_ms", "total_ms"],
+      "properties": {
+        "queue_ms": { "type": "number", "minimum": 0 },
+        "browser_start_ms": { "type": ["number", "null"], "minimum": 0 },
+        "page_ms": { "type": ["number", "null"], "minimum": 0 },
+        "translation_ms": { "type": ["number", "null"], "minimum": 0 },
+        "total_ms": { "type": "number", "minimum": 0 }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "error_code", "critical_failure", "terminal_count"],
+      "properties": {
+        "status": { "enum": ["success", "blocked", "failed", "cancelled", "expired"] },
+        "error_code": { "type": ["string", "null"], "maxLength": 128 },
+        "critical_failure": { "type": "boolean" },
+        "terminal_count": { "const": 1 }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "content_logged",
+        "secrets_present",
+        "main_profile_access",
+        "source_url_logged",
+        "redaction_passed",
+        "network_audit_status"
+      ],
+      "properties": {
+        "content_logged": { "const": false },
+        "secrets_present": { "const": false },
+        "main_profile_access": { "const": false },
+        "source_url_logged": { "const": false },
+        "redaction_passed": { "const": true },
+        "network_audit_status": { "$ref": "#/$defs/evaluationStatus" }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "gitObject": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+    "nullableSha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "evaluationStatus": { "enum": ["pass", "fail", "not_applicable", "not_evaluated"] }
+  }
+}

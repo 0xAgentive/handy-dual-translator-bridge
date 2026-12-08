@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:acceptance-event:2.0",
+  "title": "Handy 0.9.4 metadata-only acceptance event v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "session_id", "case_id", "event_id", "recording_session_id", "type", "monotonic_ms", "payload"],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "case_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "recording_session_id": { "type": ["string", "null"], "format": "uuid" },
+    "type": {
+      "enum": [
+        "global_shortcut_callback", "recording_started", "audio_capture_completed", "asr_completed",
+        "postprocess_request_started", "postprocess_terminal", "paste_attempted", "paste_completed",
+        "notification_emitted", "recovery_state_created"
+      ]
+    },
+    "monotonic_ms": { "type": "integer", "minimum": 0 },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "enum": ["global_shortcut_callback", "notification_emitted", "recovery_state_created"] } } },
+      "then": { "properties": { "recording_session_id": { "type": "null" } } },
+      "else": { "properties": { "recording_session_id": { "type": "string", "format": "uuid" } } }
+    },
+    { "if": { "properties": { "type": { "const": "global_shortcut_callback" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/global_callback" } } } },
+    { "if": { "properties": { "type": { "const": "recording_started" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/recording" } } } },
+    { "if": { "properties": { "type": { "const": "audio_capture_completed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/audio" } } } },
+    { "if": { "properties": { "type": { "const": "asr_completed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/asr" } } } },
+    { "if": { "properties": { "type": { "const": "postprocess_request_started" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/post_start" } } } },
+    { "if": { "properties": { "type": { "const": "postprocess_terminal" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/post_terminal" } } } },
+    { "if": { "properties": { "type": { "enum": ["paste_attempted", "paste_completed"] } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/paste" } } } },
+    { "if": { "properties": { "type": { "const": "notification_emitted" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/notification" } } } },
+    { "if": { "properties": { "type": { "const": "recovery_state_created" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/recovery" } } } }
+  ],
+  "$defs": {
+    "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+/-]{0,127}$" },
+    "global_callback": {
+      "type": "object", "additionalProperties": false,
+      "required": ["binding_canonical", "callback_sequence", "callbacks_in_window"],
+      "properties": {
+        "binding_canonical": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "callback_sequence": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "callbacks_in_window": { "type": "integer", "minimum": 1, "maximum": 16 }
+      }
+    },
+    "recording": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "trigger_origin", "binding_canonical", "mode", "selected_device_hmac", "sample_rate",
+        "channels", "recording_sequence", "callback_sequence"
+      ],
+      "properties": {
+        "trigger_origin": { "enum": ["global_shortcut", "cli", "ipc", "ui", "unknown"] },
+        "binding_canonical": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "mode": { "enum": ["transcribe", "transcribe_with_post_process"] },
+        "selected_device_hmac": { "$ref": "#/$defs/fingerprint" },
+        "sample_rate": { "type": "integer", "minimum": 8000, "maximum": 384000 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "recording_sequence": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "callback_sequence": { "type": "integer", "minimum": 0, "maximum": 16 }
+      }
+    },
+    "audio": {
+      "type": "object", "additionalProperties": false,
+      "required": ["captured_samples", "duration_ms", "zero_sample", "stop_reason"],
+      "properties": {
+        "captured_samples": { "type": "integer", "minimum": 0, "maximum": 34359738352 },
+        "duration_ms": { "type": "integer", "minimum": 0, "maximum": 14400000 },
+        "zero_sample": { "type": "boolean" },
+        "stop_reason": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "asr": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "transcript_hmac", "chars", "model_id", "model_version", "success", "error_code",
+        "content_lane", "marker_hmac", "marker_matched"
+      ],
+      "properties": {
+        "transcript_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "chars": { "type": "integer", "minimum": 0, "maximum": 12000 },
+        "model_id": { "$ref": "#/$defs/identifier" },
+        "model_version": { "$ref": "#/$defs/identifier" },
+        "success": { "type": "boolean" },
+        "error_code": { "type": ["string", "null"], "maxLength": 64 },
+        "content_lane": { "enum": ["physical_marker", "deterministic_fixture", "unbound"] },
+        "marker_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "marker_matched": { "type": "boolean" }
+      }
+    },
+    "post_start": {
+      "type": "object", "additionalProperties": false,
+      "required": ["request_id", "source_hmac", "model_id", "provider_id"],
+      "properties": {
+        "request_id": { "type": "string", "format": "uuid" },
+        "source_hmac": { "$ref": "#/$defs/fingerprint" },
+        "model_id": { "$ref": "#/$defs/identifier" },
+        "provider_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "post_terminal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["request_id", "success", "error_code", "result_hmac", "result_chars", "fallback_used"],
+      "properties": {
+        "request_id": { "type": "string", "format": "uuid" },
+        "success": { "type": "boolean" },
+        "error_code": { "type": ["string", "null"], "maxLength": 64 },
+        "result_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "result_chars": { "type": ["integer", "null"], "minimum": 0, "maximum": 50000 },
+        "fallback_used": { "const": false }
+      }
+    },
+    "paste": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "result_hmac", "result_chars", "paste_method_id", "insertion_sequence"],
+      "properties": {
+        "mode": { "enum": ["transcribe", "transcribe_with_post_process"] },
+        "result_hmac": { "$ref": "#/$defs/fingerprint" },
+        "result_chars": { "type": "integer", "minimum": 1, "maximum": 50000 },
+        "paste_method_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "insertion_sequence": { "type": "integer", "minimum": 1, "maximum": 4 }
+      }
+    },
+    "notification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["category", "error_code", "channel_id"],
+      "properties": {
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "error_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "channel_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "recovery": {
+      "type": "object", "additionalProperties": false,
+      "required": ["action_id", "expires_monotonic_ms", "source_hmac"],
+      "properties": {
+        "action_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "expires_monotonic_ms": { "type": "integer", "minimum": 1 },
+        "source_hmac": { "$ref": "#/$defs/fingerprint" }
+      }
+    }
+  }
+}

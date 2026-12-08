@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy-dual-translator:owner-acceptance-run:3.0",
+  "title": "Handy Dual Translator owner acceptance run v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "fingerprint_algorithm", "candidate_freeze_sha256", "run_id", "case_id", "session_id",
+    "started_at", "completed_at", "candidate", "environment", "route", "handy",
+    "hotkey", "focus", "request", "insertion", "target_witness", "content_binding", "ui_witness",
+    "fault", "outcome", "privacy", "evidence"
+  ],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "fingerprint_algorithm": { "const": "hmac-sha256-session-v2" },
+    "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "case_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version", "git_commit", "git_tree", "source_sha256", "portable_sha256",
+        "setup_sha256", "extension_sha256", "bridge_sha256", "handy_sha256",
+        "acceptance_probe_sha256", "gate_evaluator_sha256", "config_sha256"
+      ],
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "git_commit": { "$ref": "#/$defs/git_object" },
+        "git_tree": { "$ref": "#/$defs/git_object" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "portable_sha256": { "$ref": "#/$defs/sha256" },
+        "setup_sha256": { "$ref": "#/$defs/sha256" },
+        "extension_sha256": { "$ref": "#/$defs/sha256" },
+        "bridge_sha256": { "$ref": "#/$defs/sha256" },
+        "handy_sha256": { "$ref": "#/$defs/sha256" },
+        "acceptance_probe_sha256": { "$ref": "#/$defs/sha256" },
+        "gate_evaluator_sha256": { "$ref": "#/$defs/sha256" },
+        "config_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windows_version", "edge_version", "account_scope", "target_application", "target_control_mode"],
+      "properties": {
+        "windows_version": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "edge_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "account_scope": { "enum": ["owner_current_account", "clean_test_account"] },
+        "target_application": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "target_control_mode": { "enum": ["single_line", "multiline", "rich_text"] }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider_id", "model_id", "fallback_used", "input_strategy"],
+      "properties": {
+        "provider_id": { "enum": ["google_translate_web", "chromium_local", "ordinary_handy"] },
+        "model_id": { "type": ["string", "null"], "maxLength": 128 },
+        "fallback_used": { "const": false },
+        "input_strategy": { "enum": ["browser_input", "translator_api", "handy_local_asr"] }
+      }
+    },
+    "handy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "ordinary_binding", "translated_binding", "failure_policy", "telemetry", "rejected_event_reasons"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ordinary_binding": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "translated_binding": { "type": ["string", "null"], "maxLength": 64 },
+        "failure_policy": { "const": "block" },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channel_authenticated", "event_ids", "recording_session_id", "trigger_origin",
+            "binding_canonical", "mode", "global_shortcut_callback_count", "recording_started_count",
+            "postprocess_request_count", "first_trigger_monotonic_ms", "last_trigger_monotonic_ms",
+            "repeat_detected", "selected_device_hmac",
+            "sample_rate", "channels", "captured_samples", "audio_duration_ms", "zero_sample",
+            "capture_stop_reason", "asr_hmac", "asr_chars", "asr_model_id", "asr_model_version",
+            "asr_success", "content_lane", "marker_hmac", "marker_matched",
+            "postprocess_request_id", "postprocess_source_hmac", "postprocess_success",
+            "postprocess_error_code", "postprocess_result_hmac", "fallback_used", "paste_attempt_count",
+            "paste_completion_count", "paste_result_hmac", "paste_method_id", "insertion_sequence",
+            "notification_event_count", "recovery_event_count", "notification_error_code",
+            "recovery_source_hmac", "fingerprint_algorithm"
+          ],
+          "properties": {
+            "channel_authenticated": { "type": "boolean" },
+            "event_ids": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "format": "uuid" } },
+            "recording_session_id": { "type": ["string", "null"], "format": "uuid" },
+            "trigger_origin": { "type": ["string", "null"], "enum": ["global_shortcut", "cli", "ipc", "ui", "unknown", null] },
+            "binding_canonical": { "type": ["string", "null"], "maxLength": 64 },
+            "mode": { "type": ["string", "null"], "enum": ["transcribe", "transcribe_with_post_process", null] },
+            "global_shortcut_callback_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "recording_started_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "postprocess_request_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "first_trigger_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "last_trigger_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "repeat_detected": { "type": "boolean" },
+            "selected_device_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "sample_rate": { "type": ["integer", "null"], "minimum": 8000, "maximum": 384000 },
+            "channels": { "type": ["integer", "null"], "minimum": 1, "maximum": 16 },
+            "captured_samples": { "type": ["integer", "null"], "minimum": 0 },
+            "audio_duration_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "zero_sample": { "type": ["boolean", "null"] },
+            "capture_stop_reason": { "type": ["string", "null"], "maxLength": 64 },
+            "asr_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "asr_chars": { "type": ["integer", "null"], "minimum": 0 },
+            "asr_model_id": { "type": ["string", "null"], "maxLength": 128 },
+            "asr_model_version": { "type": ["string", "null"], "maxLength": 128 },
+            "asr_success": { "type": ["boolean", "null"] },
+            "content_lane": { "type": ["string", "null"], "enum": ["physical_marker", "deterministic_fixture", "unbound", null] },
+            "marker_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "marker_matched": { "type": ["boolean", "null"] },
+            "postprocess_request_id": { "type": ["string", "null"], "format": "uuid" },
+            "postprocess_source_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "postprocess_success": { "type": ["boolean", "null"] },
+            "postprocess_error_code": { "type": ["string", "null"], "maxLength": 96 },
+            "postprocess_result_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "fallback_used": { "type": ["boolean", "null"] },
+            "paste_attempt_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "paste_completion_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "paste_result_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "paste_method_id": { "type": ["string", "null"], "maxLength": 64 },
+            "insertion_sequence": { "type": ["integer", "null"], "minimum": 1 },
+            "notification_event_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "recovery_event_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "notification_error_code": { "type": ["string", "null"], "maxLength": 96 },
+            "recovery_source_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+            "fingerprint_algorithm": { "const": "hmac-sha256-session-v2" }
+          }
+        },
+        "rejected_event_reasons": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "maxLength": 96 } }
+      }
+    },
+    "hotkey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "physical_keypress", "trigger_origin", "system_menu_observed", "callback_count",
+        "recording_session_count", "request_count", "repeat_detected", "requested_binding",
+        "effective_binding", "registration_succeeded", "attempt"
+      ],
+      "properties": {
+        "physical_keypress": { "type": "boolean" },
+        "trigger_origin": { "type": ["string", "null"], "enum": ["global_shortcut", "cli", "ipc", "ui", "unknown", null] },
+        "system_menu_observed": { "type": "boolean" },
+        "callback_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "recording_session_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "request_count": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "repeat_detected": { "type": "boolean" },
+        "requested_binding": { "type": ["string", "null"], "maxLength": 64 },
+        "effective_binding": { "type": ["string", "null"], "maxLength": 64 },
+        "registration_succeeded": { "type": "boolean" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 2 }
+      }
+    },
+    "focus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "before_process_hash", "after_process_hash", "unchanged", "edge_visible_windows_before",
+        "edge_visible_windows_after", "system_menu_window_observed", "foreground_trace"
+      ],
+      "properties": {
+        "before_process_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "after_process_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "unchanged": { "type": "boolean" },
+        "edge_visible_windows_before": { "type": "integer", "minimum": 0 },
+        "edge_visible_windows_after": { "type": "integer", "minimum": 0 },
+        "system_menu_window_observed": { "type": "boolean" },
+        "foreground_trace": {
+          "type": "array", "minItems": 1, "maxItems": 256,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["monotonic_ms", "process_hash", "target_foreground", "edge_process"],
+            "properties": {
+              "monotonic_ms": { "type": "integer", "minimum": 0 },
+              "process_hash": { "$ref": "#/$defs/nullable_sha256" },
+              "target_foreground": { "type": "boolean" },
+              "edge_process": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id", "generation_id", "bridge_request_count", "bridge_terminal_count",
+        "source_sha256", "bridge_result_sha256", "source_hmac", "bridge_result_hmac",
+        "source_readback_sha256", "page_result_sha256", "witness_result_sha256",
+        "normalization_version", "target_mutation_observed"
+      ],
+      "properties": {
+        "request_id": { "type": ["string", "null"], "format": "uuid" },
+        "generation_id": { "type": ["string", "null"], "format": "uuid" },
+        "bridge_request_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "bridge_terminal_count": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "source_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "bridge_result_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "source_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "bridge_result_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "source_readback_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "page_result_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "witness_result_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "normalization_version": { "type": ["string", "null"], "maxLength": 128 },
+        "target_mutation_observed": { "type": ["boolean", "null"] }
+      }
+    },
+    "insertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["logical_insertion_count", "inserted_delta_hmac", "inserted_delta_chars", "late_delta_observed", "observation_window_ms"],
+      "properties": {
+        "logical_insertion_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "inserted_delta_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "inserted_delta_chars": { "type": "integer", "minimum": 0 },
+        "late_delta_observed": { "type": "boolean" },
+        "observation_window_ms": { "type": "integer", "minimum": 5000, "maximum": 45000 }
+      }
+    },
+    "target_witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_kind", "observer_kind", "process_identity_hmac", "control_identity_hmac",
+        "objective_readback", "before_hmac", "after_hmac", "delta_hmac",
+        "logical_insertion_count", "owner_confirmation_supplementary"
+      ],
+      "properties": {
+        "target_kind": { "enum": ["insertion_probe", "notepad", "edge_textarea", "codex_composer", "vscode_editor"] },
+        "observer_kind": { "enum": ["probe_delta", "uia_text", "local_dom_harness", "file_buffer"] },
+        "process_identity_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "control_identity_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "objective_readback": { "type": "boolean" },
+        "before_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "after_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "delta_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "logical_insertion_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "owner_confirmation_supplementary": { "type": "boolean" }
+      }
+    },
+    "content_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "expected_marker_hmac", "observed_marker_hmac", "marker_matched", "fixture_id", "fixture_sha256"],
+      "properties": {
+        "lane": { "enum": ["physical_marker", "deterministic_fixture", "unbound"] },
+        "expected_marker_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "observed_marker_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "marker_matched": { "type": "boolean" },
+        "fixture_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "fixture_sha256": { "$ref": "#/$defs/nullable_sha256" }
+      }
+    },
+    "ui_witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notification_emitted", "recovery_state_created", "notification_ui_observed",
+        "recovery_control_observed", "process_identity_hmac", "control_identity_hmac",
+        "category", "error_code", "visible", "enabled", "observed_monotonic_ms",
+        "owner_action_monotonic_ms"
+      ],
+      "properties": {
+        "notification_emitted": { "type": "boolean" },
+        "recovery_state_created": { "type": "boolean" },
+        "notification_ui_observed": { "type": "boolean" },
+        "recovery_control_observed": { "type": "boolean" },
+        "process_identity_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "control_identity_hmac": { "$ref": "#/$defs/nullable_fingerprint" },
+        "category": { "type": ["string", "null"], "maxLength": 64 },
+        "error_code": { "type": ["string", "null"], "maxLength": 96 },
+        "visible": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "observed_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "owner_action_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fault_id", "acceptance_mode", "expired_after_case"],
+      "properties": {
+        "fault_id": { "enum": ["none", "accept.web_disabled", "accept.web_timeout", "accept.web_empty_result", "accept.local_unavailable", "accept.native_disconnect", "accept.cancel_then_late_result"] },
+        "acceptance_mode": { "type": "boolean" },
+        "expired_after_case": { "type": "boolean" }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "error_code", "critical_failure", "gate_status", "authority_reason"],
+      "properties": {
+        "status": { "enum": ["success", "blocked", "expired", "failed"] },
+        "error_code": { "type": ["string", "null"], "maxLength": 96 },
+        "critical_failure": { "type": "boolean" },
+        "gate_status": { "enum": ["pass", "fail", "not_evaluated", "not_applicable"] },
+        "authority_reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["audio_retained", "content_logged", "window_title_logged", "clipboard_logged", "secrets_present", "redaction_passed"],
+      "properties": {
+        "audio_retained": { "const": false },
+        "content_logged": { "const": false },
+        "window_title_logged": { "const": false },
+        "clipboard_logged": { "const": false },
+        "secrets_present": { "const": false },
+        "redaction_passed": { "const": true }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_sha256", "acceptance_report_sha256", "ledger_id", "locators"],
+      "properties": {
+        "record_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "acceptance_report_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "ledger_id": { "type": ["string", "null"], "maxLength": 128 },
+        "locators": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "maxLength": 512 } }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "nullable_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "nullable_fingerprint": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "git_object": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy-dual-translator:candidate-package-manifest:1.0",
+  "title": "Handy Dual Translator pre-acceptance candidate package manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "candidate_version",
+    "candidate_identity",
+    "release_authority",
+    "package_state",
+    "reason",
+    "p0_total",
+    "p0_pass",
+    "p0_fail",
+    "p0_not_evaluated",
+    "critical_not_evaluated",
+    "provider_route",
+    "default_provider",
+    "selected_model_id",
+    "prompt",
+    "failure_policy",
+    "automatic_provider_fallback",
+    "setup_code_signing",
+    "setup_reproducible_in_workspace",
+    "deterministic_zip_epoch",
+    "acceptance_integrity_handoff_sha256",
+    "donor_source_sha256",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "candidate_version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.[1-9][0-9]*$" },
+    "candidate_identity": { "const": "pre_owner_acceptance_candidate_package" },
+    "release_authority": { "const": false },
+    "package_state": { "const": "awaiting_owner_acceptance" },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "p0_total": { "const": 40 },
+    "p0_pass": { "const": 0 },
+    "p0_fail": { "const": 0 },
+    "p0_not_evaluated": { "const": 40 },
+    "critical_not_evaluated": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "provider_route": { "const": "native_isolated_edge_consumer_dom" },
+    "default_provider": { "const": "google_translate_web" },
+    "selected_model_id": { "const": "translated-dictation-selected-ru-en" },
+    "prompt": { "const": "${output}" },
+    "failure_policy": { "const": "block" },
+    "automatic_provider_fallback": { "const": false },
+    "setup_code_signing": { "const": "unsigned_not_evaluated" },
+    "setup_reproducible_in_workspace": { "const": true },
+    "deterministic_zip_epoch": { "const": "2026-08-08T00:00:00Z" },
+    "acceptance_integrity_handoff_sha256": { "$ref": "#/$defs/sha256" },
+    "donor_source_sha256": { "$ref": "#/$defs/sha256" },
+    "artifacts": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "size_bytes", "sha256"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[^/\\\\]{1,240}$" },
+          "size_bytes": { "type": "integer", "minimum": 1 },
+          "sha256": { "$ref": "#/$defs/sha256" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}

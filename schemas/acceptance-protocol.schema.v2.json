@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/acceptance-protocol.schema.v2.json",
+  "title": "Current-user Owner Acceptance IPC v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol_version", "message_id", "session_id", "case_id", "type", "sent_at", "payload"],
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "message_id": { "type": "string", "format": "uuid" },
+    "session_id": { "type": "string", "format": "uuid" },
+    "case_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$" },
+    "type": {
+      "enum": [
+        "session_hello", "probe_ready", "case_begin", "bridge_terminal", "handy_event",
+        "case_finalize", "focus_snapshot", "menu_popup", "text_stable", "case_result", "session_finalize"
+      ]
+    },
+    "sent_at": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "enum": ["session_hello", "probe_ready", "session_finalize"] } } },
+      "then": { "properties": { "case_id": { "type": "null" } } },
+      "else": { "properties": { "case_id": { "type": "string" } } }
+    },
+    { "if": { "properties": { "type": { "const": "session_hello" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/session_hello" } } } },
+    { "if": { "properties": { "type": { "const": "probe_ready" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/probe_ready" } } } },
+    { "if": { "properties": { "type": { "const": "case_begin" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/case_begin" } } } },
+    { "if": { "properties": { "type": { "const": "bridge_terminal" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/bridge_terminal" } } } },
+    { "if": { "properties": { "type": { "const": "handy_event" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/handy_event" } } } },
+    { "if": { "properties": { "type": { "enum": ["case_finalize", "session_finalize"] } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/empty" } } } },
+    { "if": { "properties": { "type": { "const": "focus_snapshot" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/focus_snapshot" } } } },
+    { "if": { "properties": { "type": { "const": "menu_popup" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/menu_popup" } } } },
+    { "if": { "properties": { "type": { "const": "text_stable" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/text_stable" } } } },
+    { "if": { "properties": { "type": { "const": "case_result" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/case_result" } } } }
+  ],
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "nullable_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "session_hello": {
+      "type": "object", "additionalProperties": false, "required": ["role", "auth_proof"],
+      "properties": { "role": { "enum": ["wizard", "probe", "handy"] }, "auth_proof": { "$ref": "#/$defs/fingerprint" } }
+    },
+    "probe_ready": {
+      "type": "object", "additionalProperties": false, "required": ["process_hash"],
+      "properties": { "process_hash": { "$ref": "#/$defs/sha256" } }
+    },
+    "case_begin": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "observation_window_ms", "prompt_id", "target_mode", "target_application", "content_lane", "expected_marker"],
+      "properties": {
+        "mode": { "enum": ["ordinary", "translated_success", "translated_failure"] },
+        "observation_window_ms": { "type": "integer", "minimum": 5000, "maximum": 45000 },
+        "prompt_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,95}$" },
+        "target_mode": { "enum": ["single_line", "multiline", "rich_text"] },
+        "target_application": { "enum": ["insertion_probe", "notepad", "edge_textarea", "codex_composer", "vscode_editor"] },
+        "content_lane": { "enum": ["physical_marker", "deterministic_fixture", "unbound"] },
+        "expected_marker": { "type": ["string", "null"], "minLength": 3, "maxLength": 48 }
+      },
+      "allOf": [
+        { "if": { "properties": { "mode": { "const": "translated_failure" } } }, "then": { "properties": { "observation_window_ms": { "minimum": 20000 } } } },
+        {
+          "if": { "properties": { "target_application": { "not": { "const": "insertion_probe" } } } },
+          "then": { "properties": { "mode": { "const": "translated_success" } } }
+        }
+      ]
+    },
+    "bridge_terminal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["success", "result_hmac", "result_chars", "error_code"],
+      "properties": {
+        "success": { "type": "boolean" },
+        "result_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "result_chars": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "error_code": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,95}$" }
+      }
+    },
+    "handy_event": {
+      "type": "object", "additionalProperties": false, "required": ["event"],
+      "properties": { "event": { "$ref": "handy-acceptance-event.schema.v2.json" } }
+    },
+    "empty": { "type": "object", "additionalProperties": false, "maxProperties": 0 },
+    "focus_snapshot": {
+      "type": "object", "additionalProperties": false,
+      "required": ["phase", "process_hash", "target_unchanged", "edge_visible_windows"],
+      "properties": {
+        "phase": { "enum": ["before", "after"] },
+        "process_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "target_unchanged": { "type": "boolean" },
+        "edge_visible_windows": { "type": "integer", "minimum": 0, "maximum": 64 }
+      }
+    },
+    "menu_popup": {
+      "type": "object", "additionalProperties": false, "required": ["observed"],
+      "properties": { "observed": { "type": "boolean" } }
+    },
+    "text_stable": {
+      "type": "object", "additionalProperties": false, "required": ["delta_hmac", "delta_chars"],
+      "properties": { "delta_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }, "delta_chars": { "type": "integer", "minimum": 0, "maximum": 1000000 } }
+    },
+    "foreground_event": {
+      "type": "object", "additionalProperties": false,
+      "required": ["monotonic_ms", "process_hash", "target_foreground", "edge_process"],
+      "properties": {
+        "monotonic_ms": { "type": "integer", "minimum": 0 },
+        "process_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "target_foreground": { "type": "boolean" },
+        "edge_process": { "type": "boolean" }
+      }
+    },
+    "case_result": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "logical_insertion_count", "inserted_delta_hmac", "inserted_delta_chars", "late_delta_observed",
+        "late_observation_ms", "focus_before_hash", "focus_after_hash", "focus_unchanged",
+        "foreground_trace", "system_menu_observed", "edge_visible_windows_before", "edge_visible_windows_after",
+        "target_kind", "observer_kind", "target_process_identity_hmac", "target_control_identity_hmac",
+        "target_objective_readback", "target_before_hmac", "target_after_hmac", "target_delta_hmac",
+        "target_logical_insertion_count", "owner_confirmation_supplementary",
+        "ui_notification_observed", "ui_recovery_control_observed", "ui_process_identity_hmac",
+        "ui_control_identity_hmac", "ui_category", "ui_error_code", "ui_visible", "ui_enabled",
+        "ui_observed_monotonic_ms", "ui_owner_action_monotonic_ms", "ui_process_id"
+      ],
+      "properties": {
+        "logical_insertion_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "inserted_delta_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "inserted_delta_chars": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "late_delta_observed": { "type": "boolean" },
+        "late_observation_ms": { "type": "integer", "minimum": 5000, "maximum": 45000 },
+        "focus_before_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "focus_after_hash": { "$ref": "#/$defs/nullable_sha256" },
+        "focus_unchanged": { "type": "boolean" },
+        "foreground_trace": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/foreground_event" } },
+        "system_menu_observed": { "type": "boolean" },
+        "edge_visible_windows_before": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "edge_visible_windows_after": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "target_kind": { "enum": ["insertion_probe", "notepad", "edge_textarea", "codex_composer", "vscode_editor"] },
+        "observer_kind": { "enum": ["probe_delta", "uia_text", "local_dom_harness", "file_buffer"] },
+        "target_process_identity_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "target_control_identity_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "target_objective_readback": { "type": "boolean" },
+        "target_before_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "target_after_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "target_delta_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "target_logical_insertion_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "owner_confirmation_supplementary": { "type": "boolean" },
+        "ui_notification_observed": { "type": "boolean" },
+        "ui_recovery_control_observed": { "type": "boolean" },
+        "ui_process_identity_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "ui_control_identity_hmac": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "ui_category": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,95}$" },
+        "ui_error_code": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,95}$" },
+        "ui_visible": { "type": "boolean" },
+        "ui_enabled": { "type": "boolean" },
+        "ui_observed_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "ui_owner_action_monotonic_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "ui_process_id": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    }
+  }
+}

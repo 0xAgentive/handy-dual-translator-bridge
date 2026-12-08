@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Handy Dual Translator Bridge",
+  "version": "0.5.0.2",
+  "description": "Опциональный локальный Translator API для Handy Dual Translator Bridge.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxZlDiuTz6Kd0mJavVLmWZZs15o0WEDwLzLrrimsEYeNn+zRCQNomITfZW+58HiSpRVawVF85Qqm0MmebotI9c8Cf11AykX8dVhfOnyVVuNgSSSw0/pFKSMgwKKCZGTi9My8avZb3IWvTiiCXWjOBb8MBspBeWmqM2FzQky7MqrrU+SBP4MBvUf2D5X7DjICcjqwA34omTJQoFVrd1Tysw7TdgJL84Hp5oSCkIkPlIdHMuLf3kk0HevYuBuHVj3Q4NunUJ7AerDtdZojMLbrIbWqAqQaVZ/Zq6ByW/Gl4/hSlykq+rMf1C1IXPf0d0ZMhplcu906O8khMXol/w8Mu/wIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "offscreen"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Перевод Handy",
+    "default_popup": "popup.html"
+  },
+  "options_page": "setup.html"
+}

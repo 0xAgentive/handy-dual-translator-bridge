@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/config.schema.v4.json",
+  "title": "Handy Dual Translator Bridge configuration v4",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "enabled",
+    "selected_provider",
+    "source_language",
+    "target_language",
+    "failure_policy",
+    "automatic_fallback",
+    "handy",
+    "start_with_windows",
+    "bridge",
+    "notifications",
+    "diagnostics",
+    "extension",
+    "google_translate_web",
+    "chromium_local"
+  ],
+  "properties": {
+    "schema_version": { "const": 4 },
+    "enabled": { "type": "boolean" },
+    "selected_provider": { "enum": ["google_translate_web", "chromium_local"] },
+    "source_language": { "const": "ru" },
+    "target_language": { "const": "en" },
+    "failure_policy": { "const": "block" },
+    "automatic_fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "order"],
+      "properties": {
+        "enabled": { "const": false },
+        "order": { "type": "array", "maxItems": 0 }
+      }
+    },
+    "handy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_id", "prompt", "ordinary_hotkey_preserve", "translated_hotkey_requested", "translated_hotkey_effective"],
+      "properties": {
+        "model_id": { "const": "translated-dictation-selected-ru-en" },
+        "prompt": { "const": "${output}" },
+        "ordinary_hotkey_preserve": { "const": true },
+        "translated_hotkey_requested": { "type": "string", "minLength": 1 },
+        "translated_hotkey_effective": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "start_with_windows": { "type": "boolean" },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port", "model_id", "request_timeout_ms", "queue_limit", "http_concurrency_limit", "max_body_bytes", "max_header_bytes", "max_source_chars"],
+      "properties": {
+        "host": { "const": "127.0.0.1" },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "model_id": { "const": "translated-dictation-selected-ru-en" },
+        "request_timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 60000 },
+        "queue_limit": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "http_concurrency_limit": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "max_body_bytes": { "type": "integer", "minimum": 1024, "maximum": 1048576 },
+        "max_header_bytes": { "type": "integer", "minimum": 1024, "maximum": 65536 },
+        "max_source_chars": { "type": "integer", "minimum": 1, "maximum": 12000 }
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errors", "state_changes"],
+      "properties": {
+        "errors": { "type": "boolean" },
+        "state_changes": { "type": "boolean" }
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content_logging", "retention_days", "trace_level"],
+      "properties": {
+        "content_logging": { "const": false },
+        "retention_days": { "type": "integer", "minimum": 0, "maximum": 365 },
+        "trace_level": { "const": "metadata" }
+      }
+    },
+    "extension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "origin"],
+      "properties": {
+        "id": { "const": "onmgjhfgdnlociaogdkfmgmcmfnbjgeh" },
+        "origin": { "const": "chrome-extension://onmgjhfgdnlociaogdkfmgmcmfnbjgeh/" }
+      }
+    },
+    "google_translate_web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "transport_route",
+        "edge_channel",
+        "headless",
+        "context_policy",
+        "input_strategy",
+        "stabilization_ms",
+        "max_safe_recovery_attempts",
+        "context_recycle_requests",
+        "idle_shutdown_seconds",
+        "feature_flag",
+        "kill_switch",
+        "route_evidence_id",
+        "measured_source_limit"
+      ],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "transport_route": { "const": "isolated_edge_playwright" },
+        "edge_channel": { "const": "msedge" },
+        "headless": { "const": true },
+        "context_policy": { "const": "non_persistent" },
+        "input_strategy": { "const": "browser_input" },
+        "stabilization_ms": { "type": "integer", "minimum": 250, "maximum": 5000 },
+        "max_safe_recovery_attempts": { "type": "integer", "minimum": 0, "maximum": 1 },
+        "context_recycle_requests": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "idle_shutdown_seconds": { "type": "integer", "minimum": 15, "maximum": 3600 },
+        "feature_flag": { "type": "boolean" },
+        "kill_switch": { "type": "boolean" },
+        "route_evidence_id": { "type": ["string", "null"], "minLength": 1 },
+        "measured_source_limit": { "type": "integer", "minimum": 1, "maximum": 12000 }
+      }
+    },
+    "chromium_local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "initialize_on_start"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "initialize_on_start": { "type": "boolean" }
+      }
+    }
+  }
+}

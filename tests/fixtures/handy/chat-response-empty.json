@@ -1,0 +1,16 @@
+{
+  "id": "chatcmpl-00000000-0000-0000-0000-000000000000",
+  "object": "chat.completion",
+  "created": 1785856800,
+  "model": "chrome-translator-ru-en",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": ""
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\native\Bridge.Acceptance\Bridge.Acceptance.csproj" />
+    <ProjectReference Include="..\..\..\src\native\Bridge.Core\Bridge.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\native\Bridge.WebAutomation\Bridge.WebAutomation.csproj" />
+  </ItemGroup>
+</Project>

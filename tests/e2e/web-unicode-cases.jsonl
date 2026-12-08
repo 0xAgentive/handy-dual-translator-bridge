@@ -1,0 +1,10 @@
+{"case_id":"web.unicode.01.multiline","source":"Первая строка HDTUNI0001.\nВторая строка проверки.","marker":"HDTUNI0001","critical":true}
+{"case_id":"web.unicode.02.blank-line","source":"Заголовок HDTUNI0002\n\nАбзац после пустой строки.","marker":"HDTUNI0002","critical":true}
+{"case_id":"web.unicode.03.emoji","source":"Проверка HDTUNI0003 завершена 🙂.","marker":"HDTUNI0003","critical":true}
+{"case_id":"web.unicode.04.variation-selector","source":"Символ HDTUNI0004 выглядит так: ❤️.","marker":"HDTUNI0004","critical":true}
+{"case_id":"web.unicode.05.zwj","source":"Семейный символ HDTUNI0005: 👨‍👩‍👧‍👦.","marker":"HDTUNI0005","critical":true}
+{"case_id":"web.unicode.06.zwnj","source":"Между буквами HDTUNI0006 сохранён невидимый разделитель: а‌б.","marker":"HDTUNI0006","critical":true}
+{"case_id":"web.unicode.07.combining","source":"Комбинированный знак HDTUNI0007: е́.","marker":"HDTUNI0007","critical":true}
+{"case_id":"web.unicode.08.quotes-dash","source":"Он сказал HDTUNI0008: «Проверка — точная».“","marker":"HDTUNI0008","critical":true}
+{"case_id":"web.unicode.09.leading-trailing","source":"  Проверка пробелов HDTUNI0009 должна сохранить границы.  ","marker":"HDTUNI0009","critical":true}
+{"case_id":"web.unicode.10.mixed-script","source":"Проверка HDTUNI0010 содержит English, русский и 日本語.","marker":"HDTUNI0010","critical":true}

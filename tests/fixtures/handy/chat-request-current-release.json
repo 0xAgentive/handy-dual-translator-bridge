@@ -1,0 +1,10 @@
+{
+  "model": "chrome-translator-ru-en",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Привет, мир."
+    }
+  ],
+  "reasoning_effort": "none"
+}

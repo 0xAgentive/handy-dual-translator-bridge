@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:rollback-restore:3.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "candidate_version", "candidate_freeze_sha256", "original", "candidate_restore"],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "$ref": "#/$defs/version" }, "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "original": {
+      "type": "object", "additionalProperties": false,
+      "required": ["restored", "handy_sha256", "signature_status", "settings_sha256", "ordinary_binding", "ordinary_notepad_smoke", "google_processes_absent"],
+      "properties": {
+        "restored": { "type": "boolean" }, "handy_sha256": { "$ref": "#/$defs/sha256" },
+        "signature_status": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "settings_sha256": { "$ref": "#/$defs/sha256" }, "ordinary_binding": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ordinary_notepad_smoke": { "type": "boolean" }, "google_processes_absent": { "type": "boolean" }
+      }
+    },
+    "candidate_restore": {
+      "type": "object", "additionalProperties": false,
+      "required": ["restored", "ordinary_smoke", "translated_web_smoke", "fail_closed_smoke", "installed_hashes_match_freeze"],
+      "properties": {
+        "restored": { "type": "boolean" }, "ordinary_smoke": { "type": "boolean" },
+        "translated_web_smoke": { "type": "boolean" }, "fail_closed_smoke": { "type": "boolean" },
+        "installed_hashes_match_freeze": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }, "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" } }
+}

@@ -1,0 +1,163 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-08-11T00:00:00+03:00",
+    "tools": [
+      {
+        "vendor": "Microsoft",
+        "name": ".NET SDK",
+        "version": "8.0.422"
+      }
+    ],
+    "component": {
+      "bom-ref": "app:handy-dual-translator-bridge:0.5.0-rc.1",
+      "type": "application",
+      "name": "Handy Dual Translator Bridge",
+      "version": "0.5.0-rc.1"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "runtime:dotnet-windowsdesktop:8.0.28",
+      "type": "framework",
+      "name": "Microsoft .NET WindowsDesktop Runtime",
+      "version": "8.0.28",
+      "scope": "required"
+    },
+    {
+      "bom-ref": "pkg:nuget/Microsoft.Playwright@1.61.0",
+      "type": "library",
+      "name": "Microsoft.Playwright",
+      "version": "1.61.0",
+      "scope": "required",
+      "purl": "pkg:nuget/Microsoft.Playwright@1.61.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e8d2f5ce3758e640647716c25bfae8b87908aa537f204ebcfe3d14d91380817c"
+        }
+      ],
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "runtime:playwright-core:1.61.0",
+      "type": "library",
+      "name": "playwright-core",
+      "version": "1.61.0",
+      "scope": "required",
+      "licenses": [
+        { "license": { "id": "Apache-2.0" } }
+      ]
+    },
+    {
+      "bom-ref": "runtime:node:24.16.0",
+      "type": "application",
+      "name": "Node.js (bundled Playwright driver runtime)",
+      "version": "24.16.0",
+      "scope": "required"
+    },
+    {
+      "bom-ref": "pkg:nuget/Microsoft.Bcl.AsyncInterfaces@6.0.0",
+      "type": "library",
+      "name": "Microsoft.Bcl.AsyncInterfaces",
+      "version": "6.0.0",
+      "scope": "required",
+      "purl": "pkg:nuget/Microsoft.Bcl.AsyncInterfaces@6.0.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "bom-ref": "pkg:nuget/System.ComponentModel.Annotations@5.0.0",
+      "type": "library",
+      "name": "System.ComponentModel.Annotations",
+      "version": "5.0.0",
+      "scope": "required",
+      "purl": "pkg:nuget/System.ComponentModel.Annotations@5.0.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "bom-ref": "pkg:nuget/System.Text.Json@6.0.10",
+      "type": "library",
+      "name": "System.Text.Json",
+      "version": "6.0.10",
+      "scope": "required",
+      "purl": "pkg:nuget/System.Text.Json@6.0.10",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "bom-ref": "pkg:nuget/System.Text.Encodings.Web@6.0.0",
+      "type": "library",
+      "name": "System.Text.Encodings.Web",
+      "version": "6.0.0",
+      "scope": "required",
+      "purl": "pkg:nuget/System.Text.Encodings.Web@6.0.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "bom-ref": "pkg:nuget/System.Runtime.CompilerServices.Unsafe@6.0.0",
+      "type": "library",
+      "name": "System.Runtime.CompilerServices.Unsafe",
+      "version": "6.0.0",
+      "scope": "required",
+      "purl": "pkg:nuget/System.Runtime.CompilerServices.Unsafe@6.0.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "bom-ref": "external:edge:151.0.4129.59",
+      "type": "application",
+      "name": "Microsoft Edge Stable",
+      "version": "151.0.4129.59",
+      "scope": "required",
+      "properties": [{ "name": "redistributed", "value": "false" }]
+    },
+    {
+      "bom-ref": "external:chrome:151.0.7922.108",
+      "type": "application",
+      "name": "Google Chrome",
+      "version": "151.0.7922.108",
+      "scope": "optional",
+      "properties": [{ "name": "redistributed", "value": "false" }]
+    },
+    {
+      "bom-ref": "external:handy:0.9.4",
+      "type": "application",
+      "name": "Handy",
+      "version": "0.9.4",
+      "scope": "required",
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "properties": [{ "name": "redistributed", "value": "false; source patch only" }]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "app:handy-dual-translator-bridge:0.5.0-rc.1",
+      "dependsOn": [
+        "runtime:dotnet-windowsdesktop:8.0.28",
+        "pkg:nuget/Microsoft.Playwright@1.61.0",
+        "external:edge:151.0.4129.59",
+        "external:chrome:151.0.7922.108",
+        "external:handy:0.9.4"
+      ]
+    },
+    {
+      "ref": "pkg:nuget/Microsoft.Playwright@1.61.0",
+      "dependsOn": [
+        "runtime:playwright-core:1.61.0",
+        "runtime:node:24.16.0",
+        "pkg:nuget/Microsoft.Bcl.AsyncInterfaces@6.0.0",
+        "pkg:nuget/System.ComponentModel.Annotations@5.0.0",
+        "pkg:nuget/System.Text.Json@6.0.10"
+      ]
+    },
+    {
+      "ref": "pkg:nuget/System.Text.Json@6.0.10",
+      "dependsOn": [
+        "pkg:nuget/System.Text.Encodings.Web@6.0.0",
+        "pkg:nuget/System.Runtime.CompilerServices.Unsafe@6.0.0"
+      ]
+    }
+  ]
+}

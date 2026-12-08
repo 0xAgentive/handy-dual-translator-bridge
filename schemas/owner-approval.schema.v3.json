@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:owner-approval:3.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "candidate_version", "candidate_freeze_sha256", "evidence_set_sha256", "evaluator_sha256", "owner_identity_label", "approved_at_utc", "owner_local_risk_accepted", "unsigned_setup_accepted", "patched_handy_accepted", "exact_hashes_approved", "decision"],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "$ref": "#/$defs/version" }, "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "evidence_set_sha256": { "$ref": "#/$defs/sha256" }, "evaluator_sha256": { "$ref": "#/$defs/sha256" },
+    "owner_identity_label": { "type": "string", "minLength": 1, "maxLength": 96 },
+    "approved_at_utc": { "type": "string", "format": "date-time" },
+    "owner_local_risk_accepted": { "const": true }, "unsigned_setup_accepted": { "const": true },
+    "patched_handy_accepted": { "const": true }, "exact_hashes_approved": { "const": true },
+    "decision": { "const": "approve_owner_local" }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }, "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" } }
+}

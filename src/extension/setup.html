@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Подготовка локального переводчика Handy</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="setup">
+    <h1>Подготовка локального переводчика Handy</h1>
+    <section>
+      <p>Это расширение обслуживает только опциональный локальный Translator API и может потребовать загрузку языкового пакета. Основной веб-провайдер работает в отдельном изолированном native Edge runtime и не использует разрешения расширения.</p>
+      <dl>
+        <dt>Источник</dt>
+        <dd>ru</dd>
+        <dt>Цель</dt>
+        <dd>en</dd>
+        <dt>Локальный статус</dt>
+        <dd id="status">Не проверено</dd>
+      </dl>
+      <progress id="progress" max="100" value="0"></progress>
+      <div class="actions">
+        <button id="check">Проверить</button>
+        <button id="init">Инициализировать локальный пакет</button>
+        <button id="test">Тест локального перевода</button>
+      </div>
+      <pre id="output" aria-live="polite"></pre>
+    </section>
+  </main>
+  <script type="module" src="setup.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "chrome-translator-ru-en",
+      "object": "model",
+      "created": 1785856800,
+      "owned_by": "local-chrome"
+    }
+  ]
+}

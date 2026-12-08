@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:static-validation:3.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "candidate_version", "candidate_freeze_sha256", "git", "artifacts", "lifecycle", "architecture", "security", "hotkey_baseline"],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "$ref": "#/$defs/version" },
+    "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "git": {
+      "type": "object", "additionalProperties": false,
+      "required": ["baseline_commit", "baseline_tree", "candidate_commit", "candidate_tree", "clean", "baseline_is_ancestor"],
+      "properties": {
+        "baseline_commit": { "$ref": "#/$defs/git" }, "baseline_tree": { "$ref": "#/$defs/git" },
+        "candidate_commit": { "$ref": "#/$defs/git" }, "candidate_tree": { "$ref": "#/$defs/git" },
+        "clean": { "type": "boolean" }, "baseline_is_ancestor": { "type": "boolean" }
+      }
+    },
+    "artifacts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["frozen_before_live", "frozen_roles", "installed_executable_bytes_present", "installed_executable_hashes_match_freeze", "installed_inventory_complete", "installed_inventory_hashes_match_freeze"],
+      "properties": {
+        "frozen_before_live": { "type": "boolean" },
+        "frozen_roles": { "type": "array", "uniqueItems": true, "items": { "enum": ["source", "setup", "portable", "extension", "bridge", "handy", "acceptance_probe", "gate_evaluator", "config"] } },
+        "installed_executable_bytes_present": { "type": "boolean" },
+        "installed_executable_hashes_match_freeze": { "type": "boolean" },
+        "installed_inventory_complete": { "type": "boolean" },
+        "installed_inventory_hashes_match_freeze": { "type": "boolean" }
+      }
+    },
+    "lifecycle": {
+      "type": "object", "additionalProperties": false,
+      "required": ["current_account", "exact_frozen_bytes", "install", "repair", "uninstall"],
+      "properties": {
+        "current_account": { "type": "boolean" }, "exact_frozen_bytes": { "type": "boolean" },
+        "install": { "type": "boolean" }, "repair": { "type": "boolean" }, "uninstall": { "type": "boolean" }
+      }
+    },
+    "architecture": {
+      "type": "object", "additionalProperties": false,
+      "required": ["native_isolated_edge_consumer_dom", "non_persistent_context", "main_profile_used", "automatic_provider_fallback"],
+      "properties": {
+        "native_isolated_edge_consumer_dom": { "type": "boolean" }, "non_persistent_context": { "type": "boolean" },
+        "main_profile_used": { "type": "boolean" }, "automatic_provider_fallback": { "type": "boolean" }
+      }
+    },
+    "security": {
+      "type": "object", "additionalProperties": false,
+      "required": ["loopback_only", "bearer_authenticated", "rejects_remote", "rejects_unauthenticated", "current_user_pipe", "current_user_native_messaging", "extension_id", "source_scan_pass", "forbidden_pattern_count", "secret_scan_pass", "plaintext_scan_pass"],
+      "properties": {
+        "loopback_only": { "type": "boolean" }, "bearer_authenticated": { "type": "boolean" },
+        "rejects_remote": { "type": "boolean" }, "rejects_unauthenticated": { "type": "boolean" },
+        "current_user_pipe": { "type": "boolean" }, "current_user_native_messaging": { "type": "boolean" },
+        "extension_id": { "type": "string", "minLength": 32, "maxLength": 32 },
+        "source_scan_pass": { "type": "boolean" }, "forbidden_pattern_count": { "type": "integer", "minimum": 0 },
+        "secret_scan_pass": { "type": "boolean" }, "plaintext_scan_pass": { "type": "boolean" }
+      }
+    },
+    "hotkey_baseline": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ordinary_binding", "original_settings_sha256", "resolved_from_protected_backup"],
+      "properties": {
+        "ordinary_binding": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "original_settings_sha256": { "$ref": "#/$defs/sha256" },
+        "resolved_from_protected_backup": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "git": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+    "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" }
+  }
+}

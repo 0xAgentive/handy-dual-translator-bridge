@@ -1,0 +1,7 @@
+{
+  "method": "GET",
+  "url": "http://127.0.0.1:48731/v1/models",
+  "headers": {
+    "Authorization": "Bearer <redacted>"
+  }
+}

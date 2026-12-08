@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:web-validation:3.0",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "candidate_version", "candidate_freeze_sha256", "provider_route", "normal_success_count", "automatic_provider_fallback", "no_late_terminal", "no_late_insertion", "suites"],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate_version": { "$ref": "#/$defs/version" }, "candidate_freeze_sha256": { "$ref": "#/$defs/sha256" },
+    "provider_route": { "const": "native_isolated_edge_consumer_dom" },
+    "normal_success_count": { "type": "integer", "minimum": 0 }, "automatic_provider_fallback": { "type": "boolean" },
+    "no_late_terminal": { "type": "boolean" }, "no_late_insertion": { "type": "boolean" },
+    "suites": {
+      "type": "array", "minItems": 5, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "run_count", "pass_count"],
+        "properties": { "id": { "enum": ["representative", "unicode", "protected", "cancellation", "timeout"] }, "run_count": { "type": "integer", "minimum": 0 }, "pass_count": { "type": "integer", "minimum": 0 } }
+      }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }, "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" } }
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/product-readiness.schema.v2.json",
+  "title": "Report-bound product readiness cache v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "acceptance_session_id",
+    "acceptance_report_sha256",
+    "ledger_id",
+    "ledger_entry_sha256",
+    "handy_detected",
+    "handy_configured",
+    "translated_hotkey_configured",
+    "translated_hotkey_tested",
+    "fail_closed_proven",
+    "last_end_to_end_smoke",
+    "handy_settings_sha256",
+    "updated_at_utc"
+  ],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "acceptance_session_id": { "$ref": "#/$defs/nullableUuid" },
+    "acceptance_report_sha256": { "$ref": "#/$defs/nullableSha256" },
+    "ledger_id": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$"
+    },
+    "ledger_entry_sha256": { "$ref": "#/$defs/nullableSha256" },
+    "handy_detected": { "$ref": "#/$defs/gate" },
+    "handy_configured": { "$ref": "#/$defs/gate" },
+    "translated_hotkey_configured": { "$ref": "#/$defs/gate" },
+    "translated_hotkey_tested": { "$ref": "#/$defs/gate" },
+    "fail_closed_proven": { "$ref": "#/$defs/gate" },
+    "last_end_to_end_smoke": { "$ref": "#/$defs/gate" },
+    "handy_settings_sha256": { "$ref": "#/$defs/nullableSha256" },
+    "updated_at_utc": { "type": ["string", "null"], "format": "date-time" }
+  },
+  "$defs": {
+    "gate": { "enum": ["pass", "fail", "not_evaluated"] },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "nullableSha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "nullableUuid": {
+      "oneOf": [
+        { "type": "string", "format": "uuid" },
+        { "type": "null" }
+      ]
+    }
+  }
+}

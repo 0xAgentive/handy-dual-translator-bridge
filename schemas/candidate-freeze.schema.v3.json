@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:handy:candidate-freeze:3.0",
+  "title": "Frozen owner-local candidate identity v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "candidate", "git_tag", "baseline_git_commit", "baseline_git_tree",
+    "branch_name", "baseline_is_ancestor", "git_status_clean", "created_at_utc",
+    "original_handy_sha256", "handy_patch_sha256", "candidate_package_manifest_sha256",
+    "handy_source_commit", "handy_source_tree", "original_settings_sha256", "ordinary_binding",
+    "extension_id", "extension_version", "schema_sha256"
+  ],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version", "git_commit", "git_tree", "source_sha256", "portable_sha256", "setup_sha256",
+        "extension_sha256", "bridge_sha256", "handy_sha256", "acceptance_probe_sha256",
+        "gate_evaluator_sha256", "config_sha256"
+      ],
+      "properties": {
+        "version": { "type": "string", "pattern": "^0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" },
+        "git_commit": { "$ref": "#/$defs/git_object" },
+        "git_tree": { "$ref": "#/$defs/git_object" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "portable_sha256": { "$ref": "#/$defs/sha256" },
+        "setup_sha256": { "$ref": "#/$defs/sha256" },
+        "extension_sha256": { "$ref": "#/$defs/sha256" },
+        "bridge_sha256": { "$ref": "#/$defs/sha256" },
+        "handy_sha256": { "$ref": "#/$defs/sha256" },
+        "acceptance_probe_sha256": { "$ref": "#/$defs/sha256" },
+        "gate_evaluator_sha256": { "$ref": "#/$defs/sha256" },
+        "config_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "git_tag": { "type": "string", "pattern": "^v0\\.5\\.0-rc\\.(?:[2-9]|[1-9][0-9]+)$" },
+    "baseline_git_commit": { "const": "b71aa21ed170459e678d08eb4755a74d8e223074" },
+    "baseline_git_tree": { "const": "c8cfb532dade3a6b21fdc5b29b5a18c87c72fda9" },
+    "branch_name": { "type": "string", "pattern": "^codex/[A-Za-z0-9._/-]+$", "maxLength": 128 },
+    "baseline_is_ancestor": { "const": true },
+    "git_status_clean": { "const": true },
+    "created_at_utc": { "type": "string", "format": "date-time" },
+    "original_handy_sha256": { "$ref": "#/$defs/sha256" },
+    "handy_patch_sha256": { "$ref": "#/$defs/sha256" },
+    "candidate_package_manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "handy_source_commit": { "const": "17d6c763413e3e29ec5cee76aa19ad01eccb73b2" },
+    "handy_source_tree": { "const": "741615b433d5722e19a52180a1dd11b4150f4c90" },
+    "original_settings_sha256": { "$ref": "#/$defs/sha256" },
+    "ordinary_binding": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "extension_id": { "const": "onmgjhfgdnlociaogdkfmgmcmfnbjgeh" },
+    "extension_version": { "type": "string", "pattern": "^0\\.5\\.0\\.[0-9]+$" },
+    "schema_sha256": {
+      "type": "object",
+      "required": [
+        "acceptance-protocol.schema.v2.json", "handy-acceptance-event.schema.v2.json",
+        "acceptance-run-record.schema.json", "product-readiness-acceptance.schema.v3.json",
+        "acceptance-authority-ledger.schema.v2.json", "candidate-freeze.schema.v3.json",
+        "candidate-package-manifest.schema.v1.json", "owner-p0-evidence-index.schema.v3.json",
+        "owner-p0-derived-gates.schema.v3.json", "final-owner-release-manifest.schema.v3.json",
+        "static-validation.schema.v3.json", "web-validation.schema.v3.json",
+        "local-validation.schema.v3.json", "deterministic-content.schema.v3.json",
+        "rollback-restore.schema.v3.json", "owner-approval.schema.v3.json",
+        "config.schema.v4.json"
+      ],
+      "additionalProperties": { "$ref": "#/$defs/sha256" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "git_object": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }
+  }
+}

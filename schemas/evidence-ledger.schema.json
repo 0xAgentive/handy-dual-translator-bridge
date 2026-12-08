@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.handy-dual-translator.invalid/schemas/evidence-ledger.schema.json",
+  "title": "Handy Dual Translator evidence ledger entry v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "ledger_id",
+    "recorded_at",
+    "candidate_version",
+    "subject",
+    "artifact_sha256",
+    "evidence_class",
+    "promotion_eligible",
+    "status",
+    "decision",
+    "run_count",
+    "limitations",
+    "evidence_locator"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "ledger_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{7,127}$" },
+    "recorded_at": { "type": "string", "format": "date-time" },
+    "candidate_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "subject": { "type": "string", "minLength": 3, "maxLength": 256 },
+    "artifact_sha256": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "evidence_class": {
+      "enum": [
+        "artifact_integrity",
+        "static_analysis",
+        "isolated_live_runtime",
+        "authorized_live_system",
+        "offline_replay",
+        "mixed",
+        "reported_only",
+        "design_decision"
+      ]
+    },
+    "promotion_eligible": { "type": "boolean" },
+    "status": { "enum": ["pass", "failed", "blocked", "not_evaluated", "completed", "hold"] },
+    "decision": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
+    "run_count": { "type": "integer", "minimum": 0 },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "uniqueItems": true,
+      "maxItems": 64
+    },
+    "evidence_locator": { "type": "string", "pattern": "^[^\\r\\n]{1,512}$" }
+  }
+}

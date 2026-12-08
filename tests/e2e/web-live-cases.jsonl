@@ -1,0 +1,30 @@
+{"case_id":"web.rep.01.short","source":"Короткая проверка HDTREP0001 должна завершиться успешно.","marker":"HDTREP0001","critical":true}
+{"case_id":"web.rep.02.question","source":"Когда будет готов отчёт HDTREP0002?","marker":"HDTREP0002","critical":true}
+{"case_id":"web.rep.03.command","source":"Пожалуйста, отправьте документ HDTREP0003 сегодня.","marker":"HDTREP0003","critical":true}
+{"case_id":"web.rep.04.number","source":"В заказе HDTREP0004 указано 42 позиции.","marker":"HDTREP0004","critical":true}
+{"case_id":"web.rep.05.decimal","source":"Итог HDTREP0005 равен 1 250,50 рубля.","marker":"HDTREP0005","critical":true}
+{"case_id":"web.rep.06.date","source":"Встреча HDTREP0006 назначена на 8 августа 2026 года.","marker":"HDTREP0006","critical":true}
+{"case_id":"web.rep.07.time","source":"Созвон HDTREP0007 начнётся в 18:45.","marker":"HDTREP0007","critical":true}
+{"case_id":"web.rep.08.multiline","source":"Первая строка HDTREP0008.\nВторая строка должна сохраниться.","marker":"HDTREP0008","critical":true}
+{"case_id":"web.rep.09.punctuation","source":"Проверка HDTREP0009: запятые, тире — и скобки (важны).","marker":"HDTREP0009","critical":true}
+{"case_id":"web.rep.10.quote","source":"Он сказал: «Маркер HDTREP0010 нельзя потерять». ","marker":"HDTREP0010","critical":true}
+{"case_id":"web.rep.11.url","source":"Откройте https://example.test/HDTREP0011 и проверьте страницу.","marker":"HDTREP0011","critical":true}
+{"case_id":"web.rep.12.email","source":"Напишите на hdt.HDTREP0012@example.test после проверки.","marker":"HDTREP0012","critical":true}
+{"case_id":"web.rep.13.path","source":"Файл C:\\Temp\\HDTREP0013.txt должен остаться доступным.","marker":"HDTREP0013","critical":true}
+{"case_id":"web.rep.14.template","source":"Не изменяйте ${HDTREP0014} в шаблоне.","marker":"HDTREP0014","critical":true}
+{"case_id":"web.rep.15.code","source":"Сохраните `HDTREP0015_value` без изменений.","marker":"HDTREP0015","critical":true}
+{"case_id":"web.rep.16.list","source":"Задачи HDTREP0016: проверить вход, перевод и результат.","marker":"HDTREP0016","critical":true}
+{"case_id":"web.rep.17.negation","source":"Не удаляйте запись HDTREP0017 до подтверждения.","marker":"HDTREP0017","critical":true}
+{"case_id":"web.rep.18.polite","source":"Не могли бы вы уточнить статус HDTREP0018?","marker":"HDTREP0018","critical":true}
+{"case_id":"web.rep.19.longer","source":"Расширенная проверка HDTREP0019 подтверждает, что связное предложение с несколькими частями переводится целиком и без случайного повторения предыдущего результата.","marker":"HDTREP0019","critical":true}
+{"case_id":"web.rep.20.names","source":"Алексей и Марина обсудили задачу HDTREP0020 утром.","marker":"HDTREP0020","critical":true}
+{"case_id":"web.rep.21.units","source":"Длина кабеля HDTREP0021 составляет 3,5 метра.","marker":"HDTREP0021","critical":true}
+{"case_id":"web.rep.22.percent","source":"Готовность HDTREP0022 достигла 98 процентов.","marker":"HDTREP0022","critical":true}
+{"case_id":"web.rep.23.currency","source":"Бюджет HDTREP0023 составляет 75 евро.","marker":"HDTREP0023","critical":true}
+{"case_id":"web.rep.24.parentheses","source":"Результат HDTREP0024 (предварительный) уже доступен.","marker":"HDTREP0024","critical":true}
+{"case_id":"web.rep.25.semicolon","source":"Сначала проверьте HDTREP0025; затем сохраните итог.","marker":"HDTREP0025","critical":true}
+{"case_id":"web.rep.26.exclamation","source":"Внимание: HDTREP0026 нельзя пропустить!","marker":"HDTREP0026","critical":true}
+{"case_id":"web.rep.27.mixedcase","source":"Идентификатор HandyHDTREP0027 должен остаться читаемым.","marker":"HDTREP0027","critical":true}
+{"case_id":"web.rep.28.two-spans","source":"Для HDTREP0028 используйте qa28@example.test и C:\\Temp\\case28.txt.","marker":"HDTREP0028","critical":true}
+{"case_id":"web.rep.29.url-query","source":"Адрес HDTREP0029: https://example.test/check?q=29&mode=safe.","marker":"HDTREP0029","critical":true}
+{"case_id":"web.rep.30.final","source":"Финальная репрезентативная проверка HDTREP0030 завершает набор.","marker":"HDTREP0030","critical":true}
